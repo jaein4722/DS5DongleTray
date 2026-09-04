@@ -54,20 +54,25 @@ Audio Guard / Audio Check is tracked as a planned feature for detecting DS5Dongl
 
 ## Settings Window
 
-The tray menu opens a settings window that can apply all current DS5Dongle firmware config fields:
+The tray menu opens a settings window that can apply the commonly used official config-v5 fields:
 
 - Haptics gain
-- Speaker volume
+- Speaker gain
+- Adaptive-trigger reduction
 - Inactive disconnect time
-- Disable inactive disconnect
 - Disable Pico LED
+- Disable microphone
+- Disable speaker/headset
+- Wake host on PS press
 - Polling rate mode
 - Audio buffer length
 - Controller mode
+- Enable USB serial number
+- PS button shortcut for Xbox Guide
 
-Settings are applied to RAM immediately with `0xF6 + 0x01`. Use `Save` to persist them across reboots. Polling rate mode and controller mode affect USB descriptors, so the app prompts for `Reconnect USB` after saving those changes.
+Settings are applied to RAM immediately with `0xF6 + 0x01`. Use `Save` to persist them across reboots. Descriptor-related changes prompt for `Reconnect USB` after saving. Speaker/headset volume remains under OS or official web-config control, matching the official web UI.
 
-The Firmware tab also supports profiles. The built-in `Default` profile mirrors the web config defaults: haptics gain 1.00, speaker volume 100%, haptics buffer 64, inactive time 10 minutes, 250 Hz polling, controller mode Auto, and both disable toggles off. `Save current` stores the current settings as a named preset, `Load` copies a preset into the controls, and `Delete` removes a saved user preset. Profiles are stored in the same per-user settings file as the overlay options.
+The Firmware tab also supports profiles and a `Reset Defaults` action. The built-in `Default` profile mirrors the official web UI: haptics gain 1.00, speaker gain 2, trigger reduction Auto, haptics buffer 64, inactive time 30 minutes, 250 Hz polling, controller mode Auto, and all toggles off. `Save current` stores the current settings as a named preset, `Load` copies a preset into the controls, and `Delete` removes a saved user preset. Profiles are stored in the same per-user settings file as the overlay options.
 
 ## Firmware Update
 

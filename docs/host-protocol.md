@@ -44,18 +44,25 @@ Firmware without `0xF8` is not treated as DS5Dongle by the tray app.
 
 ## Config Body (`0xF7`)
 
-Current firmware config body layout:
+Official config-v5 body layout used by the v0.7.2 release:
 
 ```c
-uint8_t config_version;
+uint8_t config_version;          // 5
 float haptics_gain;              // 1.0..2.0
-float speaker_volume;            // -100..0 dB
-uint8_t inactive_time;           // 5..60 min
-uint8_t disable_inactive_disconnect;
+uint8_t speaker_volume;          // 0..127
+uint8_t headset_volume;          // 0..127
+uint8_t speaker_gain;            // 0: auto, 1..7: fixed
+uint8_t inactive_time;           // 0 disables, otherwise 1..60 min
 uint8_t disable_pico_led;
 uint8_t polling_rate_mode;       // 0: 250 Hz, 1: 500 Hz, 2: real-time
 uint8_t audio_buffer_length;     // 16..128
 uint8_t controller_mode;         // 0: DS5, 1: DSE, 2: Auto
+uint8_t enable_usb_sn;
+uint8_t ps_shortcut_enabled;
+uint8_t disable_mic;
+uint8_t disable_speaker;
+uint8_t enable_wake;
+uint8_t trigger_reduce;          // 0: auto, 1..10: reduction
 ```
 
 To apply config immediately, send `0xF6` with payload byte `0x01` followed by the packed config body. To persist the current config to flash, send `0xF6` with payload byte `0x02`. To reconnect USB, send `0xF6` with payload byte `0x03`.

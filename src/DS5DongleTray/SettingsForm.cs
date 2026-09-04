@@ -15,7 +15,8 @@ internal sealed class SettingsForm : Form
     private readonly DongleHidClient client;
     private readonly AppSettings appSettings;
     private readonly SliderInput hapticsGainInput;
-    private readonly SliderInput speakerVolumeInput;
+    private readonly SliderInput speakerGainInput;
+    private readonly SliderInput triggerReductionInput;
     private readonly SliderInput inactiveTimeInput;
     private readonly SliderInput audioBufferInput;
     private readonly CheckBox overlayLowBatteryInput;
@@ -29,8 +30,12 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox automaticAppUpdateCheckInput;
     private readonly Label startupStatusLabel;
     private readonly ComboBox profileInput;
-    private readonly CheckBox disableInactiveDisconnectInput;
     private readonly CheckBox disablePicoLedInput;
+    private readonly CheckBox disableMicrophoneInput;
+    private readonly CheckBox disableSpeakerInput;
+    private readonly CheckBox enableWakeInput;
+    private readonly CheckBox enableUsbSerialInput;
+    private readonly CheckBox psShortcutEnabledInput;
     private readonly ComboBox pollingRateInput;
     private readonly ComboBox controllerModeInput;
     private readonly Label statusLabel;
@@ -50,14 +55,19 @@ internal sealed class SettingsForm : Form
         MinimizeBox = false;
         MaximizeBox = false;
         ShowInTaskbar = true;
-        ClientSize = new Size(664, 568);
+        ClientSize = new Size(664, 692);
 
-        hapticsGainInput = new SliderInput("Haptics gain", 1.00m, 2.00m, 0.01m, 2);
-        speakerVolumeInput = new SliderInput("Speaker volume (%)", 0m, 100m, 1m, 0);
-        audioBufferInput = new SliderInput("Haptics buffer length", 16m, 128m, 1m, 0);
-        inactiveTimeInput = new SliderInput("Inactive time (min)", 5m, 60m, 1m, 0);
-        disableInactiveDisconnectInput = new CheckBox { Text = "Disable inactive disconnect", AutoSize = true };
+        hapticsGainInput = new SliderInput("Haptics gain", 1.00m, 2.00m, 0.05m, 2);
+        speakerGainInput = new SliderInput("Speaker gain (0=auto)", 0m, 7m, 1m, 0);
+        triggerReductionInput = new SliderInput("Trigger feedback reduction", 0m, 10m, 1m, 0);
+        audioBufferInput = new SliderInput("Haptics buffer length", 16m, 127m, 1m, 0);
+        inactiveTimeInput = new SliderInput("Inactive time (0=disabled)", 0m, 60m, 1m, 0);
         disablePicoLedInput = new CheckBox { Text = "Disable Pico LED", AutoSize = true };
+        disableMicrophoneInput = new CheckBox { Text = "Disable microphone", AutoSize = true };
+        disableSpeakerInput = new CheckBox { Text = "Disable speaker / headset", AutoSize = true };
+        enableWakeInput = new CheckBox { Text = "Wake host on PS press", AutoSize = true };
+        enableUsbSerialInput = new CheckBox { Text = "Enable USB serial number", AutoSize = true };
+        psShortcutEnabledInput = new CheckBox { Text = "PS button = Xbox Guide", AutoSize = true };
         pollingRateInput = NewComboBox(["250 Hz", "500 Hz", "Real-time"]);
         controllerModeInput = NewComboBox(["DualSense", "DualSense Edge", "Auto"]);
 
@@ -80,35 +90,40 @@ internal sealed class SettingsForm : Form
         profileInput = NewComboBox([]);
         profileInput.DropDownStyle = ComboBoxStyle.DropDown;
 
-        var tabs = new TabControl { Location = new Point(12, 12), Size = new Size(640, 504) };
+        var tabs = new TabControl { Location = new Point(12, 12), Size = new Size(640, 632) };
         var generalPage = new TabPage("General");
         var firmwarePage = new TabPage("Firmware");
         var overlayPage = new TabPage("Overlay");
         tabs.TabPages.AddRange([generalPage, firmwarePage, overlayPage]);
 
-        var feedbackGroup = NewGroup("Feedback output", new Point(16, 16), new Size(296, 190));
+        var feedbackGroup = NewGroup("Feedback output", new Point(16, 16), new Size(296, 244));
         hapticsGainInput.Location = new Point(14, 28);
-        speakerVolumeInput.Location = new Point(14, 82);
-        audioBufferInput.Location = new Point(14, 136);
-        feedbackGroup.Controls.AddRange([hapticsGainInput, speakerVolumeInput, audioBufferInput]);
+        speakerGainInput.Location = new Point(14, 82);
+        triggerReductionInput.Location = new Point(14, 136);
+        audioBufferInput.Location = new Point(14, 190);
+        feedbackGroup.Controls.AddRange([hapticsGainInput, speakerGainInput, triggerReductionInput, audioBufferInput]);
 
-        var powerGroup = NewGroup("Power && indicators", new Point(328, 16), new Size(296, 190));
+        var powerGroup = NewGroup("Power && indicators", new Point(328, 16), new Size(296, 244));
         inactiveTimeInput.Location = new Point(14, 28);
-        disableInactiveDisconnectInput.Location = new Point(14, 98);
-        disablePicoLedInput.Location = new Point(14, 136);
-        powerGroup.Controls.AddRange([inactiveTimeInput, disableInactiveDisconnectInput, disablePicoLedInput]);
+        disablePicoLedInput.Location = new Point(14, 98);
+        disableMicrophoneInput.Location = new Point(14, 130);
+        disableSpeakerInput.Location = new Point(14, 162);
+        enableWakeInput.Location = new Point(14, 194);
+        powerGroup.Controls.AddRange([inactiveTimeInput, disablePicoLedInput, disableMicrophoneInput, disableSpeakerInput, enableWakeInput]);
 
-        var performanceGroup = NewGroup("Performance", new Point(16, 222), new Size(296, 94));
+        var performanceGroup = NewGroup("Performance", new Point(16, 276), new Size(296, 94));
         var pollingLabel = NewLabel("Polling rate mode", new Point(14, 26), new Size(120, 22));
         pollingRateInput.Location = new Point(140, 24);
         performanceGroup.Controls.AddRange([pollingLabel, pollingRateInput]);
 
-        var compatibilityGroup = NewGroup("Compatibility", new Point(328, 222), new Size(296, 94));
+        var compatibilityGroup = NewGroup("Compatibility", new Point(328, 276), new Size(296, 148));
         var controllerLabel = NewLabel("Controller mode", new Point(14, 26), new Size(120, 22));
         controllerModeInput.Location = new Point(140, 24);
-        compatibilityGroup.Controls.AddRange([controllerLabel, controllerModeInput]);
+        enableUsbSerialInput.Location = new Point(14, 64);
+        psShortcutEnabledInput.Location = new Point(14, 96);
+        compatibilityGroup.Controls.AddRange([controllerLabel, controllerModeInput, enableUsbSerialInput, psShortcutEnabledInput]);
 
-        var profilesGroup = NewGroup("Profiles", new Point(16, 332), new Size(608, 72));
+        var profilesGroup = NewGroup("Profiles", new Point(16, 440), new Size(608, 72));
         var profileLabel = NewLabel("Preset", new Point(14, 30), new Size(54, 22));
         profileInput.Location = new Point(72, 28);
         profileInput.Width = 178;
@@ -117,17 +132,18 @@ internal sealed class SettingsForm : Form
         var deleteProfileButton = new Button { Text = "Delete", Location = new Point(442, 26), Size = new Size(70, 28) };
         profilesGroup.Controls.AddRange([profileLabel, profileInput, loadProfileButton, saveProfileButton, deleteProfileButton]);
 
-        var refreshButton = new Button { Text = "Refresh", Location = new Point(16, 418), Size = new Size(76, 30) };
-        var applyButton = new Button { Text = "Apply", Location = new Point(98, 418), Size = new Size(76, 30) };
-        var saveButton = new Button { Text = "Save", Location = new Point(180, 418), Size = new Size(76, 30) };
-        var reconnectButton = new Button { Text = "Reconnect USB", Location = new Point(262, 418), Size = new Size(112, 30) };
-        var closeButton = new Button { Text = "Close", Location = new Point(572, 526), Size = new Size(76, 30) };
+        var refreshButton = new Button { Text = "Refresh", Location = new Point(16, 526), Size = new Size(76, 30) };
+        var applyButton = new Button { Text = "Apply", Location = new Point(98, 526), Size = new Size(76, 30) };
+        var saveButton = new Button { Text = "Save", Location = new Point(180, 526), Size = new Size(76, 30) };
+        var reconnectButton = new Button { Text = "Reconnect USB", Location = new Point(262, 526), Size = new Size(112, 30) };
+        var resetButton = new Button { Text = "Reset Defaults", Location = new Point(382, 526), Size = new Size(110, 30) };
+        var closeButton = new Button { Text = "Close", Location = new Point(572, 650), Size = new Size(76, 30) };
 
         statusLabel = new Label
         {
             AutoSize = false,
-            Location = new Point(388, 418),
-            Size = new Size(520, 30),
+            Location = new Point(16, 564),
+            Size = new Size(608, 28),
             TextAlign = ContentAlignment.MiddleLeft
         };
 
@@ -138,6 +154,7 @@ internal sealed class SettingsForm : Form
         applyButton.Click += async (_, _) => await ApplyConfigAsync();
         saveButton.Click += async (_, _) => await SaveConfigAsync();
         reconnectButton.Click += async (_, _) => await ReconnectUsbAsync();
+        resetButton.Click += (_, _) => ResetToDefaults();
         loadProfileButton.Click += (_, _) => LoadSelectedProfile();
         saveProfileButton.Click += (_, _) => SaveCurrentProfile();
         deleteProfileButton.Click += (_, _) => DeleteSelectedProfile();
@@ -153,6 +170,7 @@ internal sealed class SettingsForm : Form
             applyButton,
             saveButton,
             reconnectButton,
+            resetButton,
             statusLabel
         ]);
         Controls.AddRange([tabs, closeButton]);
@@ -331,8 +349,10 @@ internal sealed class SettingsForm : Form
             return;
         }
 
-        currentConfig = config;
-        ApplyConfigToControls(config);
+        var mergedConfig = (currentConfig ?? DongleConfig.WebConfigDefault)
+            .WithEditableSettingsFrom(config);
+        currentConfig = mergedConfig;
+        ApplyConfigToControls(mergedConfig);
         statusLabel.Text = $"Profile loaded: {name}";
     }
 
@@ -494,13 +514,18 @@ internal sealed class SettingsForm : Form
     private void ApplyConfigToControls(DongleConfig config)
     {
         hapticsGainInput.Value = (decimal)config.HapticsGain;
-        speakerVolumeInput.Value = DbToPercent(config.SpeakerVolume);
+        speakerGainInput.Value = config.SpeakerGain;
+        triggerReductionInput.Value = config.TriggerReduction;
         inactiveTimeInput.Value = config.InactiveTimeMinutes;
-        disableInactiveDisconnectInput.Checked = config.DisableInactiveDisconnect;
         disablePicoLedInput.Checked = config.DisablePicoLed;
+        disableMicrophoneInput.Checked = config.DisableMicrophone;
+        disableSpeakerInput.Checked = config.DisableSpeaker;
+        enableWakeInput.Checked = config.EnableWake;
         pollingRateInput.SelectedIndex = config.PollingRateMode <= 2 ? config.PollingRateMode : 0;
         audioBufferInput.Value = config.AudioBufferLength;
         controllerModeInput.SelectedIndex = config.ControllerMode <= 2 ? config.ControllerMode : 2;
+        enableUsbSerialInput.Checked = config.EnableUsbSerial;
+        psShortcutEnabledInput.Checked = config.PsShortcutEnabled;
         ClampInputs();
     }
 
@@ -511,20 +536,27 @@ internal sealed class SettingsForm : Form
         return baseConfig with
         {
             HapticsGain = (float)hapticsGainInput.Value,
-            SpeakerVolume = PercentToDb(speakerVolumeInput.Value),
+            SpeakerGain = (byte)speakerGainInput.Value,
             InactiveTimeMinutes = (byte)inactiveTimeInput.Value,
-            DisableInactiveDisconnect = disableInactiveDisconnectInput.Checked,
+            DisableInactiveDisconnect = inactiveTimeInput.Value == 0,
             DisablePicoLed = disablePicoLedInput.Checked,
+            DisableMicrophone = disableMicrophoneInput.Checked,
+            DisableSpeaker = disableSpeakerInput.Checked,
+            EnableWake = enableWakeInput.Checked,
             PollingRateMode = (byte)pollingRateInput.SelectedIndex,
             AudioBufferLength = (byte)audioBufferInput.Value,
-            ControllerMode = (byte)controllerModeInput.SelectedIndex
+            ControllerMode = (byte)controllerModeInput.SelectedIndex,
+            EnableUsbSerial = enableUsbSerialInput.Checked,
+            PsShortcutEnabled = psShortcutEnabledInput.Checked,
+            TriggerReduction = (byte)triggerReductionInput.Value
         };
     }
 
     private void ClampInputs()
     {
         hapticsGainInput.Clamp();
-        speakerVolumeInput.Clamp();
+        speakerGainInput.Clamp();
+        triggerReductionInput.Clamp();
         inactiveTimeInput.Clamp();
         audioBufferInput.Clamp();
     }
@@ -533,7 +565,7 @@ internal sealed class SettingsForm : Form
     {
         var result = MessageBox.Show(
             this,
-            "Polling rate mode or controller mode changed. Windows will not observe this change until USB is reconnected.\n\nReconnect USB now?",
+            "A USB descriptor setting changed. Windows will not observe it until USB is reconnected.\n\nReconnect USB now?",
             "Reconnect USB Required",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question);
@@ -544,33 +576,21 @@ internal sealed class SettingsForm : Form
         }
     }
 
+    private void ResetToDefaults()
+    {
+        currentConfig = DongleConfig.WebConfigDefault;
+        ApplyConfigToControls(currentConfig);
+        statusLabel.Text = "Defaults loaded. Click Apply or Save to send them to the dongle.";
+    }
+
     private static bool RequiresUsbReconnect(DongleConfig config, DongleConfig? previousConfig)
     {
         return previousConfig is not null
             && (config.PollingRateMode != previousConfig.PollingRateMode
-                || config.ControllerMode != previousConfig.ControllerMode);
-    }
-
-    private static decimal DbToPercent(float db)
-    {
-        if (db <= -100.0f)
-        {
-            return 0m;
-        }
-
-        var percent = Math.Pow(10.0, db / 20.0) * 100.0;
-        return ClampDecimal((decimal)percent, 0m, 100m);
-    }
-
-    private static float PercentToDb(decimal percent)
-    {
-        var clamped = ClampDecimal(percent, 0m, 100m);
-        if (clamped <= 0m)
-        {
-            return -100.0f;
-        }
-
-        return (float)(20.0 * Math.Log10((double)clamped / 100.0));
+                || config.ControllerMode != previousConfig.ControllerMode
+                || config.EnableUsbSerial != previousConfig.EnableUsbSerial
+                || config.PsShortcutEnabled != previousConfig.PsShortcutEnabled
+                || config.EnableWake != previousConfig.EnableWake);
     }
 
     private static GroupBox NewGroup(string text, Point location, Size size)

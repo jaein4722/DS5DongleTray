@@ -325,7 +325,8 @@ internal sealed class DongleHidClient
         {
             var report = GetFeature(stream, ReportConfig);
             var config = DongleConfig.FromFeaturePayload(report);
-            return config.IsSupported ? config : null;
+            unsupported = !config.IsSupported;
+            return unsupported ? null : config;
         }
         catch (Exception ex)
         {
