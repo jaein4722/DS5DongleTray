@@ -21,15 +21,15 @@ internal sealed record BatteryStatus(
         {
             if (!IsConnected)
             {
-                return "Controller: disconnected";
+                return AppStrings.ControllerDisconnectedMenu;
             }
 
             if (!IsFresh || !HasKnownLevel)
             {
-                return "Battery: unknown";
+                return AppStrings.BatteryUnknownMenu;
             }
 
-            return $"Battery: {Percent}% - {StateName}";
+            return AppStrings.BatteryMenu(Percent, StateName);
         }
     }
 

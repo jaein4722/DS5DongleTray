@@ -27,12 +27,12 @@ internal sealed class OverlayManager : IDisposable
 
         if (ShouldShowChargingChange(battery))
         {
-            Show(snapshot, "Charging state changed");
+            Show(snapshot, AppStrings.OverlayReasonChargingChanged);
         }
 
         if (ShouldShowLowBattery(battery))
         {
-            Show(snapshot, "Low battery");
+            Show(snapshot, AppStrings.OverlayReasonLowBattery, isLowBattery: true);
         }
 
         previousBattery = battery;
@@ -53,7 +53,7 @@ internal sealed class OverlayManager : IDisposable
 
         lastPsButtonOverlay = now;
         var snapshot = (baseSnapshot ?? new DongleSnapshot { DeviceFound = true }) with { Battery = battery };
-        Show(snapshot, "PS button");
+        Show(snapshot, AppStrings.OverlayReasonPsButton);
     }
 
     public void ShowTrayClick(DongleSnapshot? snapshot)
@@ -111,8 +111,8 @@ internal sealed class OverlayManager : IDisposable
         return shouldShow;
     }
 
-    private void Show(DongleSnapshot snapshot, string reason)
+    private void Show(DongleSnapshot snapshot, string reason, bool isLowBattery = false)
     {
-        window.ShowSnapshot(snapshot, reason, settings.Overlay.ClampedDisplaySeconds);
+        window.ShowSnapshot(snapshot, reason, settings.Overlay.ClampedDisplaySeconds, isLowBattery);
     }
 }

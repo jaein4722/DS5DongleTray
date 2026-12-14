@@ -6,23 +6,23 @@ internal static class PowerStateNames
     {
         if (!isConnected)
         {
-            return "Disconnected";
+            return AppStrings.PowerDisconnected;
         }
 
         if (!isFresh)
         {
-            return "Unknown";
+            return AppStrings.Unknown;
         }
 
         return state switch
         {
-            0x00 => "Discharging",
-            0x01 => "Charging",
-            0x02 => "Complete",
-            0x0A => "Abnormal Voltage",
-            0x0B => "Abnormal Temperature",
-            0x0F => "Charging Error",
-            _ => "Unknown"
+            0x00 => AppStrings.PowerDischarging,
+            0x01 => AppStrings.PowerCharging,
+            0x02 => AppStrings.PowerComplete,
+            0x0A => AppStrings.PowerAbnormalVoltage,
+            0x0B => AppStrings.PowerAbnormalTemperature,
+            0x0F => AppStrings.PowerChargingError,
+            _ => AppStrings.Unknown
         };
     }
 }

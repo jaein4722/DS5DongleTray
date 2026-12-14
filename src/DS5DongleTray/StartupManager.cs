@@ -30,7 +30,7 @@ internal static class StartupManager
     public static void SetEnabled(bool enabled)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true)
-            ?? throw new InvalidOperationException("Could not open the current-user startup registry key.");
+            ?? throw new InvalidOperationException(AppStrings.StartupKeyUnavailable);
 
         if (enabled)
         {

@@ -6,7 +6,10 @@ namespace DS5DongleTray;
 
 internal sealed class TrayApplicationContext : ApplicationContext
 {
-    private const string ConfigPageUrl = "https://ds5.awalol.eu.org";
+    // v0.8.0 config page. The upstream README still lists LegacyConfigPageUrl as the release page,
+    // which serves the older UI; it is opened only for firmware detected as the v0.7.2 layout.
+    private const string V080ConfigPageUrl = "https://ds5-0.8.awalol.eu.org";
+    private const string LegacyConfigPageUrl = "https://ds5.awalol.eu.org";
     private const string GitHubRepositoryUrl = "https://github.com/jaein4722/DS5Dongle";
     private readonly DongleHidClient client;
     private readonly AppSettings settings;
@@ -18,6 +21,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem batteryItem;
     private readonly ToolStripMenuItem firmwareItem;
     private readonly ToolStripMenuItem rssiItem;
+    private readonly ToolStripMenuItem audioItem;
     private readonly ToolStripMenuItem updateStatusItem;
     private readonly ToolStripMenuItem appUpdateStatusItem;
     private readonly ToolStripMenuItem refreshItem;
@@ -26,6 +30,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private AppUpdateForm? appUpdateForm;
     private Icon? currentIcon;
     private DongleSnapshot? lastSnapshot;
+    private bool lastKnownWakeEnabled;
+    private DongleConfigLayout? lastKnownLayout;
     private bool polling;
     private bool inputPolling;
     private bool updateChecking;
@@ -37,18 +43,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
         this.settings = settings;
         overlayManager = new OverlayManager(settings);
 
-        batteryItem = new ToolStripMenuItem("Battery: unknown") { Enabled = false };
-        firmwareItem = new ToolStripMenuItem("Firmware: unknown") { Enabled = false };
-        rssiItem = new ToolStripMenuItem("RSSI: unknown") { Enabled = false };
-        updateStatusItem = new ToolStripMenuItem("Firmware update: checking...") { Enabled = false, Visible = false };
-        appUpdateStatusItem = new ToolStripMenuItem("App update: checking...") { Enabled = false, Visible = false };
-        refreshItem = new ToolStripMenuItem("Refresh now", null, async (_, _) => await RefreshAsync());
-        var settingsItem = new ToolStripMenuItem("Settings...", null, (_, _) => ShowSettings());
-        var updateFirmwareItem = new ToolStripMenuItem("Update Firmware...", null, (_, _) => ShowFirmwareUpdate());
-        var updateAppItem = new ToolStripMenuItem("Update App...", null, (_, _) => ShowAppUpdate());
-        var openConfigItem = new ToolStripMenuItem("Open Config Page", null, (_, _) => OpenUrl(ConfigPageUrl));
-        var openRepoItem = new ToolStripMenuItem("Open GitHub Repository", null, (_, _) => OpenUrl(GitHubRepositoryUrl));
-        var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => ExitThread());
+        batteryItem = new ToolStripMenuItem(AppStrings.BatteryUnknownMenu) { Enabled = false };
+        firmwareItem = new ToolStripMenuItem(AppStrings.FirmwareMenu(null)) { Enabled = false };
+        rssiItem = new ToolStripMenuItem(AppStrings.RssiMenu(null)) { Enabled = false };
+        audioItem = new ToolStripMenuItem(AppStrings.AudioUnknown) { Enabled = false };
+        updateStatusItem = new ToolStripMenuItem(AppStrings.FirmwareUpdateChecking) { Enabled = false, Visible = false };
+        appUpdateStatusItem = new ToolStripMenuItem(AppStrings.AppUpdateChecking) { Enabled = false, Visible = false };
+        refreshItem = new ToolStripMenuItem(AppStrings.MenuRefreshNow, null, async (_, _) => await RefreshAsync());
+        var settingsItem = new ToolStripMenuItem(AppStrings.MenuSettings, null, (_, _) => ShowSettings());
+        var updateFirmwareItem = new ToolStripMenuItem(AppStrings.MenuUpdateFirmware, null, (_, _) => ShowFirmwareUpdate());
+        var updateAppItem = new ToolStripMenuItem(AppStrings.MenuUpdateApp, null, (_, _) => ShowAppUpdate());
+        var openConfigItem = new ToolStripMenuItem(AppStrings.MenuOpenConfigPage, null, (_, _) => OpenUrl(ConfigPageUrl));
+        var openRepoItem = new ToolStripMenuItem(AppStrings.MenuOpenRepository, null, (_, _) => OpenUrl(GitHubRepositoryUrl));
+        var exitItem = new ToolStripMenuItem(AppStrings.MenuExit, null, (_, _) => ExitThread());
 
         var menu = new ContextMenuStrip();
         menu.Items.AddRange(
@@ -56,6 +63,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             batteryItem,
             firmwareItem,
             rssiItem,
+            audioItem,
             updateStatusItem,
             appUpdateStatusItem,
             new ToolStripSeparator(),
@@ -75,7 +83,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             ContextMenuStrip = menu,
             Icon = currentIcon,
-            Text = "DS5Dongle: starting",
+            Text = AppStrings.TooltipStarting,
             Visible = true
         };
         notifyIcon.MouseClick += (_, e) =>
@@ -135,10 +143,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void ApplySnapshot(DongleSnapshot snapshot)
     {
         lastSnapshot = snapshot;
+        if (snapshot.Config is not null)
+        {
+            lastKnownWakeEnabled = snapshot.Config.EnableWake;
+            lastKnownLayout = snapshot.Config.Layout;
+        }
+
         batteryItem.Text = snapshot.BatteryMenuText;
-        firmwareItem.Text = $"Firmware: {snapshot.FirmwareVersion ?? "unknown"}";
-        rssiItem.Text = $"RSSI: {(snapshot.Rssi.HasValue ? snapshot.Rssi.Value.ToString() : "unknown")}";
-        notifyIcon.Text = TrimTooltip(snapshot.TooltipText);
+        firmwareItem.Text = AppStrings.FirmwareMenu(snapshot.FirmwareVersion);
+        rssiItem.Text = AppStrings.RssiMenu(snapshot.Rssi);
+        audioItem.Text = snapshot.AudioMenuText;
+        notifyIcon.Text = TrimTooltip(BuildTooltip(snapshot));
 
         var oldIcon = currentIcon;
         currentIcon = BatteryIconFactory.Create(snapshot);
@@ -220,7 +235,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (!settings.UpdateCheck.Enabled)
             {
-                updateStatusItem.Text = "Firmware update: auto-check off";
+                updateStatusItem.Text = AppStrings.FirmwareUpdateAutoCheckOff;
                 updateStatusItem.Visible = true;
             }
 
@@ -235,7 +250,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         updateChecking = true;
-        updateStatusItem.Text = "Firmware update: checking...";
+        updateStatusItem.Text = AppStrings.FirmwareUpdateChecking;
         updateStatusItem.Visible = true;
         try
         {
@@ -253,7 +268,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             settings.UpdateCheck.LastCheckedAt = now;
             settings.UpdateCheck.LastUpdateAvailable = false;
             settings.Save();
-            updateStatusItem.Text = "Firmware update: check failed";
+            updateStatusItem.Text = AppStrings.FirmwareUpdateCheckFailed;
             updateStatusItem.Visible = true;
         }
         finally
@@ -266,26 +281,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (!settings.UpdateCheck.Enabled)
         {
-            updateStatusItem.Text = "Firmware update: auto-check off";
+            updateStatusItem.Text = AppStrings.FirmwareUpdateAutoCheckOff;
             updateStatusItem.Visible = true;
             return;
         }
 
         if (settings.UpdateCheck.LastUpdateAvailable && !string.IsNullOrWhiteSpace(settings.UpdateCheck.LastLatestVersion))
         {
-            updateStatusItem.Text = $"Update available: {settings.UpdateCheck.LastLatestVersion}";
+            updateStatusItem.Text = AppStrings.FirmwareUpdateAvailable(settings.UpdateCheck.LastLatestVersion);
             updateStatusItem.Visible = true;
             return;
         }
 
         if (settings.UpdateCheck.LastCheckedAt != default)
         {
-            updateStatusItem.Text = "Firmware update: up to date";
+            updateStatusItem.Text = AppStrings.FirmwareUpdateUpToDate;
             updateStatusItem.Visible = false;
             return;
         }
 
-        updateStatusItem.Text = "Firmware update: not checked yet";
+        updateStatusItem.Text = AppStrings.FirmwareUpdateNotChecked;
         updateStatusItem.Visible = false;
     }
 
@@ -293,9 +308,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         updateStatusItem.Text = result.Status switch
         {
-            FirmwareVersionStatus.UpdateAvailable when result.LatestRelease is not null => $"Update available: {result.LatestRelease.Tag}",
-            FirmwareVersionStatus.UpToDate => "Firmware update: up to date",
-            _ => "Firmware update: unknown"
+            FirmwareVersionStatus.UpdateAvailable when result.LatestRelease is not null => AppStrings.FirmwareUpdateAvailable(result.LatestRelease.Tag),
+            FirmwareVersionStatus.UpToDate => AppStrings.FirmwareUpdateUpToDate,
+            _ => AppStrings.FirmwareUpdateUnknown
         };
         updateStatusItem.Visible = result.Status != FirmwareVersionStatus.UpToDate;
     }
@@ -306,7 +321,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (!settings.AppUpdateCheck.Enabled)
             {
-                appUpdateStatusItem.Text = "App update: auto-check off";
+                appUpdateStatusItem.Text = AppStrings.AppUpdateAutoCheckOff;
                 appUpdateStatusItem.Visible = true;
             }
 
@@ -321,7 +336,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         appUpdateChecking = true;
-        appUpdateStatusItem.Text = "App update: checking...";
+        appUpdateStatusItem.Text = AppStrings.AppUpdateChecking;
         appUpdateStatusItem.Visible = true;
         try
         {
@@ -338,7 +353,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             settings.AppUpdateCheck.LastCheckedAt = now;
             settings.AppUpdateCheck.LastUpdateAvailable = false;
             settings.Save();
-            appUpdateStatusItem.Text = "App update: check failed";
+            appUpdateStatusItem.Text = AppStrings.AppUpdateCheckFailed;
             appUpdateStatusItem.Visible = true;
         }
         finally
@@ -351,26 +366,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (!settings.AppUpdateCheck.Enabled)
         {
-            appUpdateStatusItem.Text = "App update: auto-check off";
+            appUpdateStatusItem.Text = AppStrings.AppUpdateAutoCheckOff;
             appUpdateStatusItem.Visible = true;
             return;
         }
 
         if (settings.AppUpdateCheck.LastUpdateAvailable && !string.IsNullOrWhiteSpace(settings.AppUpdateCheck.LastLatestVersion))
         {
-            appUpdateStatusItem.Text = $"App update available: {settings.AppUpdateCheck.LastLatestVersion}";
+            appUpdateStatusItem.Text = AppStrings.AppUpdateAvailableMenu(settings.AppUpdateCheck.LastLatestVersion);
             appUpdateStatusItem.Visible = true;
             return;
         }
 
         if (settings.AppUpdateCheck.LastCheckedAt != default)
         {
-            appUpdateStatusItem.Text = "App update: up to date";
+            appUpdateStatusItem.Text = AppStrings.AppUpdateUpToDate;
             appUpdateStatusItem.Visible = false;
             return;
         }
 
-        appUpdateStatusItem.Text = "App update: not checked yet";
+        appUpdateStatusItem.Text = AppStrings.AppUpdateNotChecked;
         appUpdateStatusItem.Visible = false;
     }
 
@@ -378,9 +393,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         appUpdateStatusItem.Text = result.Status switch
         {
-            FirmwareVersionStatus.UpdateAvailable => $"App update available: {result.LatestRelease.Tag}",
-            FirmwareVersionStatus.UpToDate => "App update: up to date",
-            _ => "App update: unknown"
+            FirmwareVersionStatus.UpdateAvailable => AppStrings.AppUpdateAvailableMenu(result.LatestRelease.Tag),
+            FirmwareVersionStatus.UpToDate => AppStrings.AppUpdateUpToDate,
+            _ => AppStrings.AppUpdateUnknown
         };
         appUpdateStatusItem.Visible = result.Status != FirmwareVersionStatus.UpToDate;
     }
@@ -408,7 +423,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             settingsForm = null;
             MessageBox.Show(
                 ex.ToString(),
-                "DS5Dongle Settings Failed",
+                AppStrings.SettingsFailedTitle,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -437,7 +452,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             firmwareUpdateForm = null;
             MessageBox.Show(
                 ex.ToString(),
-                "DS5Dongle Firmware Update Failed",
+                AppStrings.FirmwareUpdateFailedTitle,
                 MessageBoxButtons.OK,
             MessageBoxIcon.Error);
         }
@@ -462,7 +477,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             appUpdateForm = null;
             MessageBox.Show(
                 ex.ToString(),
-                "DS5DongleTray App Update Failed",
+                AppStrings.AppUpdateWindowFailedTitle,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -484,9 +499,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
         form.BringToFront();
     }
 
+    /// <summary>The v0.8 page unless the last config read was explicitly the v0.7.2 layout (never connected counts as v0.8).</summary>
+    private string ConfigPageUrl => lastKnownLayout == DongleConfigLayout.Legacy072
+        ? LegacyConfigPageUrl
+        : V080ConfigPageUrl;
+
+    private string BuildTooltip(DongleSnapshot snapshot)
+    {
+        // With enable_wake on, firmware enumerates as a keyboard-only device while no controller is
+        // connected, so the DualSense interface (and 0xF8) is absent until the controller returns.
+        return !snapshot.DeviceFound && lastKnownWakeEnabled
+            ? $"{snapshot.TooltipText}\n{AppStrings.TooltipWakeStandby}"
+            : snapshot.TooltipText;
+    }
+
     private static string TrimTooltip(string text)
     {
-        return text.Length <= 63 ? text : text[..63];
+        // NotifyIcon.Text accepts up to 127 characters on .NET 8.
+        return text.Length <= 127 ? text : text[..127];
     }
 
     private static void OpenUrl(string url)

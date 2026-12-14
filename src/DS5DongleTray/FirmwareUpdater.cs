@@ -9,6 +9,9 @@ internal sealed class FirmwareUpdater
 {
     private const string OfficialRepository = "awalol/DS5Dongle";
     private const string CustomRepository = "jaein4722/DS5Dongle";
+    private static readonly Regex StandardFirmwareAssetPattern = new(
+        @"^ds5-bridge(?:-v?(?<version>\d+(?:\.\d+){1,3}(?:-[0-9a-z]+(?:\.[0-9a-z]+)*)?))?\.uf2$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private readonly DongleHidClient client;
     private readonly HttpClient httpClient = new();
 
@@ -34,8 +37,8 @@ internal sealed class FirmwareUpdater
             .Where(asset => asset.Name.EndsWith(".uf2", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        var selectedAsset = SelectStandardFirmwareAsset(assets)
-            ?? throw new InvalidOperationException("Latest release does not contain a standard .uf2 firmware asset.");
+        var selectedAsset = SelectStandardFirmwareAsset(assets, tag)
+            ?? throw new InvalidOperationException(AppStrings.NoStandardFirmwareAsset);
 
         return new FirmwareRelease(tag, htmlUrl, selectedAsset, channel, repository);
     }
@@ -86,13 +89,13 @@ internal sealed class FirmwareUpdater
 
     public async Task<FirmwareDownloadResult> DownloadLatestAsync(FirmwareReleaseChannel channel, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
     {
-        progress?.Report("Checking latest release...");
+        progress?.Report(AppStrings.CheckingLatestRelease);
         var release = await GetLatestReleaseAsync(channel, cancellationToken).ConfigureAwait(false);
 
-        progress?.Report($"Downloading {release.Asset.Name}...");
+        progress?.Report(AppStrings.Downloading(release.Asset.Name));
         var downloadPath = GetDownloadPath(release);
         await DownloadFileAsync(release.Asset.DownloadUrl, downloadPath, cancellationToken).ConfigureAwait(false);
-        progress?.Report($"Downloaded to {downloadPath}.");
+        progress?.Report(AppStrings.DownloadedTo(downloadPath));
 
         return new FirmwareDownloadResult(release, downloadPath);
     }
@@ -109,17 +112,17 @@ internal sealed class FirmwareUpdater
     {
         if (string.IsNullOrWhiteSpace(firmwarePath))
         {
-            throw new ArgumentException("Firmware path is empty.", nameof(firmwarePath));
+            throw new ArgumentException(AppStrings.FirmwarePathEmpty, nameof(firmwarePath));
         }
 
         if (!File.Exists(firmwarePath))
         {
-            throw new FileNotFoundException("Firmware file was not found.", firmwarePath);
+            throw new FileNotFoundException(AppStrings.FirmwareFileNotFound, firmwarePath);
         }
 
         if (!firmwarePath.EndsWith(".uf2", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("Please select a .uf2 firmware file.");
+            throw new InvalidOperationException(AppStrings.SelectUf2File);
         }
 
         return await InstallFirmwareFileAsync(firmwarePath, Path.GetFileName(firmwarePath), progress, cancellationToken).ConfigureAwait(false);
@@ -127,30 +130,30 @@ internal sealed class FirmwareUpdater
 
     public async Task EnterBootloaderOnlyAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default)
     {
-        progress?.Report("Requesting UF2 bootloader...");
+        progress?.Report(AppStrings.RequestingBootloader);
         await client.EnterBootloaderAsync().ConfigureAwait(false);
 
-        progress?.Report("Waiting for UF2 drive...");
+        progress?.Report(AppStrings.WaitingForUf2Drive);
         _ = await WaitForUf2DriveAsync(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("UF2 bootloader drive was not detected. This firmware may not support bootloader entry yet.");
+            ?? throw new InvalidOperationException(AppStrings.Uf2DriveNotDetected);
 
-        progress?.Report("UF2 bootloader drive detected.");
+        progress?.Report(AppStrings.Uf2DriveDetected);
     }
 
     private async Task<string> InstallFirmwareFileAsync(string firmwarePath, string fileName, IProgress<string>? progress, CancellationToken cancellationToken)
     {
-        progress?.Report("Requesting UF2 bootloader...");
+        progress?.Report(AppStrings.RequestingBootloader);
         await client.EnterBootloaderAsync().ConfigureAwait(false);
 
-        progress?.Report("Waiting for UF2 drive...");
+        progress?.Report(AppStrings.WaitingForUf2Drive);
         var drive = await WaitForUf2DriveAsync(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("UF2 bootloader drive was not detected. This firmware may not support bootloader entry yet.");
+            ?? throw new InvalidOperationException(AppStrings.Uf2DriveNotDetected);
 
-        progress?.Report($"Copying firmware to {drive.Name}...");
+        progress?.Report(AppStrings.CopyingFirmwareTo(drive.Name));
         var destination = Path.Combine(drive.RootDirectory.FullName, fileName);
         await Task.Run(() => File.Copy(firmwarePath, destination, overwrite: true), cancellationToken).ConfigureAwait(false);
 
-        progress?.Report("Firmware copied. Waiting for device reboot...");
+        progress?.Report(AppStrings.FirmwareCopiedWaiting);
         await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
 
         return destination;
@@ -173,16 +176,36 @@ internal sealed class FirmwareUpdater
             : FirmwareReleaseChannel.Official;
     }
 
-    private static FirmwareAsset? SelectStandardFirmwareAsset(IEnumerable<FirmwareAsset> assets)
+    /// <summary>
+    /// Whitelist of the standard Pico 2 W build: "ds5-bridge.uf2" or "ds5-bridge-v&lt;version&gt;.uf2".
+    /// Board and build variants put their suffix right after "ds5-bridge-" (debug, picow, waveshare, ...)
+    /// and therefore never match. Returns null rather than guessing when nothing matches.
+    /// </summary>
+    internal static FirmwareAsset? SelectStandardFirmwareAsset(IEnumerable<FirmwareAsset> assets, string? releaseTag)
     {
         var candidates = assets
-            .Where(asset => !asset.Name.Contains("debug", StringComparison.OrdinalIgnoreCase))
-            .Where(asset => !asset.Name.Contains("picow", StringComparison.OrdinalIgnoreCase))
+            .Select(asset => (Asset: asset, Match: StandardFirmwareAssetPattern.Match(asset.Name)))
+            .Where(candidate => candidate.Match.Success)
             .ToList();
 
-        return candidates.FirstOrDefault(asset => asset.Name.Equals("ds5-bridge.uf2", StringComparison.OrdinalIgnoreCase))
-            ?? candidates.FirstOrDefault(asset => asset.Name.StartsWith("ds5-bridge", StringComparison.OrdinalIgnoreCase))
-            ?? candidates.FirstOrDefault();
+        var exact = candidates.FirstOrDefault(candidate => !candidate.Match.Groups["version"].Success);
+        if (exact.Asset is not null)
+        {
+            return exact.Asset;
+        }
+
+        if (!string.IsNullOrWhiteSpace(releaseTag))
+        {
+            var tagVersion = NormalizeVersion(releaseTag);
+            var tagged = candidates.FirstOrDefault(candidate =>
+                string.Equals(candidate.Match.Groups["version"].Value, tagVersion, StringComparison.OrdinalIgnoreCase));
+            if (tagged.Asset is not null)
+            {
+                return tagged.Asset;
+            }
+        }
+
+        return candidates.Select(candidate => candidate.Asset).FirstOrDefault();
     }
 
     private static string NormalizeVersion(string version)
