@@ -6,6 +6,17 @@ namespace DS5DongleTray;
 internal sealed class SettingsForm : Form
 {
     private const string BuiltInDefaultProfileName = "Default";
+
+    // Layout metrics. Column widths grow with the localized text (see the constructor); these are the minimums.
+    private const int PageMargin = 16;
+    private const int ColumnGap = 16;
+    private const int MinColumnWidth = 296;
+    private const int RowLeft = 14;
+    private const int RowRight = 14;
+    private const int RowGap = 6;
+    private const int MinLabelColumn = 120;
+    private const int MinChoiceColumn = 134;
+    private const int ProfileInputWidth = 178;
     private static readonly IReadOnlyDictionary<string, DongleConfig> BuiltInProfiles =
         new Dictionary<string, DongleConfig>(StringComparer.OrdinalIgnoreCase)
         {
@@ -30,17 +41,54 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox automaticAppUpdateCheckInput;
     private readonly Label startupStatusLabel;
     private readonly ComboBox profileInput;
+
+    // Properties rather than static fields so the text follows the language chosen at startup.
+    private static ChoiceItem[] PollingChoicesV080 =>
+        [new(0, AppStrings.Hz250), new(1, AppStrings.Hz500), new(2, AppStrings.Hz1000), new(3, AppStrings.PollingRealTime)];
+    private static ChoiceItem[] PollingChoicesLegacy =>
+        [new(0, AppStrings.Hz250), new(1, AppStrings.Hz500), new(2, AppStrings.PollingRealTime)];
+    private static ChoiceItem[] AudioRouteChoicesV080 =>
+        [new(0, AppStrings.RouteAuto), new(1, AppStrings.RouteBuiltIn), new(2, AppStrings.RouteHeadphone), new(DongleConfig.MicSpeakerDisabled, AppStrings.RouteDisabled)];
+    private static ChoiceItem[] AudioRouteChoicesLegacy =>
+        [new(0, AppStrings.RouteAuto), new(DongleConfig.MicSpeakerDisabled, AppStrings.RouteDisabled)];
+    private static ChoiceItem[] StatusGpioModeChoices =>
+        [new(0, AppStrings.GpioModeHigh), new(1, AppStrings.GpioModePulse)];
+    private static ChoiceItem[] StatusGpioPinChoices =>
+        [new(DongleConfig.StatusGpioDisabled, AppStrings.GpioDisabled), .. Enumerable.Range(0, 30).Select(pin => new ChoiceItem((byte)pin, AppStrings.GpioPinName((byte)pin)))];
+
     private readonly CheckBox disablePicoLedInput;
-    private readonly CheckBox disableMicrophoneInput;
-    private readonly CheckBox disableSpeakerInput;
+    private readonly ComboBox micSelectInput;
+    private readonly ComboBox speakerSelectInput;
     private readonly CheckBox enableWakeInput;
     private readonly CheckBox enableUsbSerialInput;
-    private readonly CheckBox psShortcutEnabledInput;
     private readonly ComboBox pollingRateInput;
     private readonly ComboBox controllerModeInput;
+    private readonly CheckBox lockVolumeInput;
+    private readonly CheckBox singlePacketInput;
+    private readonly CheckBox disconnectOnDockInput;
+    private readonly ComboBox statusGpioPinInput;
+    private readonly ComboBox statusGpioModeInput;
+    private readonly Control[] v080Controls;
+    private readonly Dictionary<Control, HelpItem> helpItems = new();
+    private readonly Dictionary<Control, string> currentHelpText = new();
+    private Control? disabledHoverControl;
+    private Control? disabledHoverOwner;
+    private readonly Label layoutLabel;
+
+    // Standard rectangular tooltip (rounded on Windows 11), shown on item titles only.
+    private readonly ToolTip toolTip = new()
+    {
+        IsBalloon = false,
+        AutoPopDelay = 15000,
+        InitialDelay = 250,
+        ReshowDelay = 100,
+        ShowAlways = true
+    };
     private readonly Label statusLabel;
     private DongleConfig? currentConfig;
     private DongleConfig? lastSavedConfig;
+    private DongleConfigLayout? configuredLayout;
+    private bool layoutDetected;
     private bool loading;
     private bool loadingOverlaySettings;
 
@@ -49,106 +97,217 @@ internal sealed class SettingsForm : Form
         this.client = client;
         this.appSettings = appSettings;
 
-        Text = "DS5Dongle Settings";
+        Text = AppStrings.SettingsTitle;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         MinimizeBox = false;
         MaximizeBox = false;
         ShowInTaskbar = true;
-        ClientSize = new Size(664, 692);
 
-        hapticsGainInput = new SliderInput("Haptics gain", 1.00m, 2.00m, 0.05m, 2);
-        speakerGainInput = new SliderInput("Speaker gain (0=auto)", 0m, 7m, 1m, 0);
-        triggerReductionInput = new SliderInput("Trigger feedback reduction", 0m, 10m, 1m, 0);
-        audioBufferInput = new SliderInput("Haptics buffer length", 16m, 127m, 1m, 0);
-        inactiveTimeInput = new SliderInput("Inactive time (0=disabled)", 0m, 60m, 1m, 0);
-        disablePicoLedInput = new CheckBox { Text = "Disable Pico LED", AutoSize = true };
-        disableMicrophoneInput = new CheckBox { Text = "Disable microphone", AutoSize = true };
-        disableSpeakerInput = new CheckBox { Text = "Disable speaker / headset", AutoSize = true };
-        enableWakeInput = new CheckBox { Text = "Wake host on PS press", AutoSize = true };
-        enableUsbSerialInput = new CheckBox { Text = "Enable USB serial number", AutoSize = true };
-        psShortcutEnabledInput = new CheckBox { Text = "PS button = Xbox Guide", AutoSize = true };
-        pollingRateInput = NewComboBox(["250 Hz", "500 Hz", "Real-time"]);
-        controllerModeInput = NewComboBox(["DualSense", "DualSense Edge", "Auto"]);
+        hapticsGainInput = new SliderInput(AppStrings.HapticsGain, 1.00m, 2.00m, 0.05m, 2);
+        speakerGainInput = new SliderInput(AppStrings.SpeakerGain, 0m, 7m, 1m, 0);
+        triggerReductionInput = new SliderInput(AppStrings.TriggerReduction, 0m, 10m, 1m, 0);
+        audioBufferInput = new SliderInput(AppStrings.AudioBufferLength, 16m, 127m, 1m, 0);
+        inactiveTimeInput = new SliderInput(AppStrings.InactiveTime, 0m, 60m, 1m, 0);
+        disablePicoLedInput = new CheckBox { Text = AppStrings.DisablePicoLed, AutoSize = true };
+        micSelectInput = NewComboBox([]);
+        speakerSelectInput = NewComboBox([]);
+        enableWakeInput = new CheckBox { Text = AppStrings.WakeOnPs, AutoSize = true };
+        enableUsbSerialInput = new CheckBox { Text = AppStrings.EnableUsbSerial, AutoSize = true };
+        pollingRateInput = NewComboBox([]);
+        controllerModeInput = NewComboBox(["DualSense", "DualSense Edge", AppStrings.ControllerModeAuto]);
+        lockVolumeInput = new CheckBox { Text = AppStrings.LockVolume, AutoSize = true };
+        singlePacketInput = new CheckBox { Text = AppStrings.SinglePacketMode, AutoSize = true };
+        disconnectOnDockInput = new CheckBox { Text = AppStrings.DisconnectOnDock, AutoSize = true };
+        statusGpioPinInput = NewComboBox([]);
+        statusGpioModeInput = NewComboBox([]);
+        SetChoices(statusGpioPinInput, StatusGpioPinChoices);
+        SetChoices(statusGpioModeInput, StatusGpioModeChoices);
+        statusGpioPinInput.SelectedIndexChanged += (_, _) => UpdateStatusGpioModeEnabled();
 
-        overlayLowBatteryInput = new CheckBox { Text = "Show overlay when battery is low", AutoSize = true };
-        overlayPsButtonInput = new CheckBox { Text = "Show overlay when PS button is pressed", AutoSize = true };
-        overlayChargingChangedInput = new CheckBox { Text = "Show overlay when charging state changes", AutoSize = true };
-        overlayTrayLeftClickInput = new CheckBox { Text = "Show overlay on tray icon left-click", AutoSize = true };
+        // On Legacy072 these are disabled and their help gains the "Requires firmware v0.8.0+" notice.
+        v080Controls = [lockVolumeInput, singlePacketInput, disconnectOnDockInput, statusGpioPinInput, statusGpioModeInput];
+        layoutLabel = new Label
+        {
+            AutoSize = false,
+            Location = new Point(16, 676),
+            Height = 20,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = SystemColors.GrayText
+        };
+
+        overlayLowBatteryInput = new CheckBox { Text = AppStrings.OverlayOnLowBattery, AutoSize = true };
+        overlayPsButtonInput = new CheckBox { Text = AppStrings.OverlayOnPsButton, AutoSize = true };
+        overlayChargingChangedInput = new CheckBox { Text = AppStrings.OverlayOnChargingChanged, AutoSize = true };
+        overlayTrayLeftClickInput = new CheckBox { Text = AppStrings.OverlayOnTrayClick, AutoSize = true };
         overlayLowBatteryThresholdInput = NewNumericInput(10, 50, 10);
         overlayDisplaySecondsInput = NewNumericInput(1, 10, 1);
-        startWithWindowsInput = new CheckBox { Text = "Start DS5DongleTray when I sign in to Windows", AutoSize = true };
-        automaticUpdateCheckInput = new CheckBox { Text = "Check for firmware updates automatically", AutoSize = true };
-        automaticAppUpdateCheckInput = new CheckBox { Text = "Check for app updates automatically", AutoSize = true };
+        startWithWindowsInput = new CheckBox { Text = AppStrings.StartWithWindows, AutoSize = true };
+        automaticUpdateCheckInput = new CheckBox { Text = AppStrings.AutoFirmwareUpdateCheck, AutoSize = true };
+        automaticAppUpdateCheckInput = new CheckBox { Text = AppStrings.AutoAppUpdateCheck, AutoSize = true };
         startupStatusLabel = new Label
         {
             AutoSize = false,
             Location = new Point(20, 118),
-            Size = new Size(570, 64),
+            Height = 64,
             TextAlign = ContentAlignment.MiddleLeft
         };
         profileInput = NewComboBox([]);
         profileInput.DropDownStyle = ComboBoxStyle.DropDown;
 
-        var tabs = new TabControl { Location = new Point(12, 12), Size = new Size(640, 632) };
-        var generalPage = new TabPage("General");
-        var firmwarePage = new TabPage("Firmware");
-        var overlayPage = new TabPage("Overlay");
+        // Title labels of the label + choice rows, and the buttons, exist before layout so their text can be measured.
+        var pollingLabel = NewLabel(AppStrings.PollingRateMode);
+        var gpioPinLabel = NewLabel(AppStrings.StatusGpioPin);
+        var gpioModeLabel = NewLabel(AppStrings.StatusGpioMode);
+        var micLabel = NewLabel(AppStrings.Microphone);
+        var speakerLabel = NewLabel(AppStrings.SpeakerHeadset);
+        var controllerLabel = NewLabel(AppStrings.ControllerMode);
+        var profileLabel = NewLabel(AppStrings.Preset);
+        var loadProfileButton = new Button { Text = AppStrings.ProfileLoad, Height = 28 };
+        var saveProfileButton = new Button { Text = AppStrings.ProfileSaveCurrent, Height = 28 };
+        var deleteProfileButton = new Button { Text = AppStrings.ProfileDelete, Height = 28 };
+        var refreshButton = new Button { Text = AppStrings.Refresh, Height = 30 };
+        var applyButton = new Button { Text = AppStrings.Apply, Height = 30 };
+        var saveButton = new Button { Text = AppStrings.Save, Height = 30 };
+        var reconnectButton = new Button { Text = AppStrings.ReconnectUsb, Height = 30 };
+        var resetButton = new Button { Text = AppStrings.ResetDefaults, Height = 30 };
+        var closeButton = new Button { Text = AppStrings.Close, Height = 30 };
+        Button[] profileButtons = [loadProfileButton, saveProfileButton, deleteProfileButton];
+        Button[] actionButtons = [refreshButton, applyButton, saveButton, reconnectButton, resetButton];
+
+        // Both Firmware columns share one width: the original 296 px, or wider when a localized label, choice,
+        // checkbox, slider title or button row needs it (ru/fr/es). The General and Overlay tabs follow the same width.
+        Label[] rowLabels = [pollingLabel, gpioPinLabel, gpioModeLabel, micLabel, speakerLabel, controllerLabel];
+        var labelColumn = Math.Max(MinLabelColumn, rowLabels.Max(label => LayoutHelper.TextWidth(label.Text, label.Font)) + 4);
+        var choiceTexts = PollingChoicesV080.Concat(AudioRouteChoicesV080).Concat(StatusGpioModeChoices).Concat(StatusGpioPinChoices)
+            .Select(choice => choice.Text)
+            .Concat(controllerModeInput.Items.Cast<object>().Select(item => item.ToString() ?? ""));
+        var choiceColumn = Math.Max(MinChoiceColumn, LayoutHelper.ComboWidth(Font, choiceTexts));
+        CheckBox[] firmwareCheckBoxes = [lockVolumeInput, singlePacketInput, disconnectOnDockInput, disablePicoLedInput, enableWakeInput, enableUsbSerialInput];
+        SliderInput[] sliders = [hapticsGainInput, speakerGainInput, triggerReductionInput, audioBufferInput, inactiveTimeInput];
+        var columnWidth = new[]
+        {
+            MinColumnWidth,
+            RowLeft + labelColumn + RowGap + choiceColumn + RowRight,
+            RowLeft + firmwareCheckBoxes.Max(LayoutHelper.CheckBoxWidth) + RowRight,
+            RowLeft + sliders.Max(slider => slider.TitleTextWidth) + RowRight
+        }.Max();
+        var contentWidth = new[]
+        {
+            columnWidth * 2 + ColumnGap,
+            RowLeft + LayoutHelper.TextWidth(profileLabel.Text, profileLabel.Font) + 8 + ProfileInputWidth + 10
+                + LayoutHelper.FlowWidth(8, 76, profileButtons) + RowRight,
+            LayoutHelper.FlowWidth(6, 84, actionButtons),
+            GeneralAndOverlayRequiredWidth()
+        }.Max();
+        columnWidth = (contentWidth - ColumnGap + 1) / 2;
+        contentWidth = columnWidth * 2 + ColumnGap;
+        var rightColumnX = PageMargin + columnWidth + ColumnGap;
+
+        ClientSize = new Size(contentWidth + 56, 790);
+        var tabs = new TabControl { Location = new Point(12, 12), Size = new Size(contentWidth + 32, 730) };
+        var generalPage = new TabPage(AppStrings.TabGeneral);
+        var firmwarePage = new TabPage(AppStrings.TabFirmware);
+        var overlayPage = new TabPage(AppStrings.TabOverlay);
         tabs.TabPages.AddRange([generalPage, firmwarePage, overlayPage]);
 
-        var feedbackGroup = NewGroup("Feedback output", new Point(16, 16), new Size(296, 244));
-        hapticsGainInput.Location = new Point(14, 28);
-        speakerGainInput.Location = new Point(14, 82);
-        triggerReductionInput.Location = new Point(14, 136);
-        audioBufferInput.Location = new Point(14, 190);
-        feedbackGroup.Controls.AddRange([hapticsGainInput, speakerGainInput, triggerReductionInput, audioBufferInput]);
+        // Firmware tab follows the official v0.8 web config page.
+        // Left column: Feedback output, Performance, GPIO integration.
+        foreach (var slider in sliders)
+        {
+            slider.SetWidth(columnWidth - RowLeft - RowRight);
+        }
 
-        var powerGroup = NewGroup("Power && indicators", new Point(328, 16), new Size(296, 244));
-        inactiveTimeInput.Location = new Point(14, 28);
-        disablePicoLedInput.Location = new Point(14, 98);
-        disableMicrophoneInput.Location = new Point(14, 130);
-        disableSpeakerInput.Location = new Point(14, 162);
-        enableWakeInput.Location = new Point(14, 194);
-        powerGroup.Controls.AddRange([inactiveTimeInput, disablePicoLedInput, disableMicrophoneInput, disableSpeakerInput, enableWakeInput]);
+        var feedbackGroup = NewGroup(AppStrings.GroupFeedback, new Point(PageMargin, 16), new Size(columnWidth, 276));
+        hapticsGainInput.Location = new Point(RowLeft, 28);
+        speakerGainInput.Location = new Point(RowLeft, 82);
+        triggerReductionInput.Location = new Point(RowLeft, 136);
+        audioBufferInput.Location = new Point(RowLeft, 190);
+        lockVolumeInput.Location = new Point(RowLeft, 244);
+        feedbackGroup.Controls.AddRange([hapticsGainInput, speakerGainInput, triggerReductionInput, audioBufferInput, lockVolumeInput]);
 
-        var performanceGroup = NewGroup("Performance", new Point(16, 276), new Size(296, 94));
-        var pollingLabel = NewLabel("Polling rate mode", new Point(14, 26), new Size(120, 22));
-        pollingRateInput.Location = new Point(140, 24);
-        performanceGroup.Controls.AddRange([pollingLabel, pollingRateInput]);
+        var performanceGroup = NewGroup(AppStrings.GroupPerformance, new Point(PageMargin, 302), new Size(columnWidth, 92));
+        PlaceRow(pollingLabel, pollingRateInput, 24, labelColumn, columnWidth);
+        singlePacketInput.Location = new Point(RowLeft, 60);
+        performanceGroup.Controls.AddRange([pollingLabel, pollingRateInput, singlePacketInput]);
 
-        var compatibilityGroup = NewGroup("Compatibility", new Point(328, 276), new Size(296, 148));
-        var controllerLabel = NewLabel("Controller mode", new Point(14, 26), new Size(120, 22));
-        controllerModeInput.Location = new Point(140, 24);
-        enableUsbSerialInput.Location = new Point(14, 64);
-        psShortcutEnabledInput.Location = new Point(14, 96);
-        compatibilityGroup.Controls.AddRange([controllerLabel, controllerModeInput, enableUsbSerialInput, psShortcutEnabledInput]);
+        var gpioGroup = NewGroup(AppStrings.GroupGpio, new Point(PageMargin, 404), new Size(columnWidth, 96));
+        PlaceRow(gpioPinLabel, statusGpioPinInput, 24, labelColumn, columnWidth);
+        PlaceRow(gpioModeLabel, statusGpioModeInput, 58, labelColumn, columnWidth);
+        gpioGroup.Controls.AddRange([gpioPinLabel, statusGpioPinInput, gpioModeLabel, statusGpioModeInput]);
 
-        var profilesGroup = NewGroup("Profiles", new Point(16, 440), new Size(608, 72));
-        var profileLabel = NewLabel("Preset", new Point(14, 30), new Size(54, 22));
-        profileInput.Location = new Point(72, 28);
-        profileInput.Width = 178;
-        var loadProfileButton = new Button { Text = "Load", Location = new Point(260, 26), Size = new Size(70, 28) };
-        var saveProfileButton = new Button { Text = "Save current", Location = new Point(338, 26), Size = new Size(96, 28) };
-        var deleteProfileButton = new Button { Text = "Delete", Location = new Point(442, 26), Size = new Size(70, 28) };
-        profilesGroup.Controls.AddRange([profileLabel, profileInput, loadProfileButton, saveProfileButton, deleteProfileButton]);
+        // Right column: Power & indicators, Compatibility. Their bottoms line up with Performance and GPIO integration.
+        var powerGroup = NewGroup(AppStrings.GroupPower, new Point(rightColumnX, 16), new Size(columnWidth, 378));
+        inactiveTimeInput.Location = new Point(RowLeft, 28);
+        disconnectOnDockInput.Location = new Point(RowLeft, 96);
+        disablePicoLedInput.Location = new Point(RowLeft, 140);
+        enableWakeInput.Location = new Point(RowLeft, 184);
+        PlaceRow(micLabel, micSelectInput, 230, labelColumn, columnWidth);
+        PlaceRow(speakerLabel, speakerSelectInput, 278, labelColumn, columnWidth);
+        powerGroup.Controls.AddRange([
+            inactiveTimeInput,
+            disconnectOnDockInput,
+            disablePicoLedInput,
+            enableWakeInput,
+            micLabel,
+            micSelectInput,
+            speakerLabel,
+            speakerSelectInput
+        ]);
 
-        var refreshButton = new Button { Text = "Refresh", Location = new Point(16, 526), Size = new Size(76, 30) };
-        var applyButton = new Button { Text = "Apply", Location = new Point(98, 526), Size = new Size(76, 30) };
-        var saveButton = new Button { Text = "Save", Location = new Point(180, 526), Size = new Size(76, 30) };
-        var reconnectButton = new Button { Text = "Reconnect USB", Location = new Point(262, 526), Size = new Size(112, 30) };
-        var resetButton = new Button { Text = "Reset Defaults", Location = new Point(382, 526), Size = new Size(110, 30) };
-        var closeButton = new Button { Text = "Close", Location = new Point(572, 650), Size = new Size(76, 30) };
+        var compatibilityGroup = NewGroup(AppStrings.GroupCompatibility, new Point(rightColumnX, 404), new Size(columnWidth, 96));
+        PlaceRow(controllerLabel, controllerModeInput, 24, labelColumn, columnWidth);
+        enableUsbSerialInput.Location = new Point(RowLeft, 60);
+        compatibilityGroup.Controls.AddRange([controllerLabel, controllerModeInput, enableUsbSerialInput]);
+
+        // Help is attached to each item's title only: the title Label, or the CheckBox whose text is the title.
+        // Value inputs (TrackBar, NumericUpDown, ComboBox) carry no tooltip. Labels never get disabled, so the
+        // help stays reachable while an input such as Status GPIO mode is disabled.
+        RegisterHelp(hapticsGainInput, AppStrings.HelpHapticsGain, hapticsGainInput.TitleLabel);
+        RegisterHelp(speakerGainInput, AppStrings.HelpSpeakerGain, speakerGainInput.TitleLabel);
+        RegisterHelp(triggerReductionInput, AppStrings.HelpTriggerReduction, triggerReductionInput.TitleLabel);
+        RegisterHelp(audioBufferInput, AppStrings.HelpAudioBufferLength, audioBufferInput.TitleLabel);
+        RegisterHelp(lockVolumeInput, AppStrings.HelpLockVolume, lockVolumeInput);
+        RegisterHelp(pollingRateInput, AppStrings.HelpPollingRate, pollingLabel);
+        RegisterHelp(singlePacketInput, AppStrings.HelpSinglePacket, singlePacketInput);
+        RegisterHelp(statusGpioPinInput, AppStrings.HelpStatusGpioPin, gpioPinLabel);
+        RegisterHelp(statusGpioModeInput, AppStrings.HelpStatusGpioMode, gpioModeLabel);
+        RegisterHelp(inactiveTimeInput, AppStrings.HelpInactiveTime, inactiveTimeInput.TitleLabel);
+        RegisterHelp(disconnectOnDockInput, AppStrings.HelpDisconnectOnDock, disconnectOnDockInput);
+        RegisterHelp(disablePicoLedInput, AppStrings.HelpDisablePicoLed, disablePicoLedInput);
+        RegisterHelp(enableWakeInput, AppStrings.HelpWakeOnPs, enableWakeInput);
+        RegisterHelp(micSelectInput, AppStrings.HelpAudioRoute, micLabel);
+        RegisterHelp(speakerSelectInput, AppStrings.HelpAudioRoute, speakerLabel);
+        RegisterHelp(controllerModeInput, AppStrings.HelpControllerMode, controllerLabel);
+        RegisterHelp(enableUsbSerialInput, AppStrings.HelpUsbSerial, enableUsbSerialInput);
+
+        // The three v0.8.0-only checkboxes are their own titles and get disabled on Legacy072.
+        AttachDisabledCheckBoxHelp(feedbackGroup, lockVolumeInput);
+        AttachDisabledCheckBoxHelp(performanceGroup, singlePacketInput);
+        AttachDisabledCheckBoxHelp(powerGroup, disconnectOnDockInput);
+
+        var profilesGroup = NewGroup(AppStrings.GroupProfiles, new Point(PageMargin, 510), new Size(contentWidth, 72));
+        profileLabel.SetBounds(RowLeft, 30, LayoutHelper.TextWidth(profileLabel.Text, profileLabel.Font) + 4, 22);
+        profileInput.Location = new Point(profileLabel.Right + 4, 28);
+        profileInput.Width = ProfileInputWidth;
+        LayoutHelper.FlowButtons(profileInput.Right + 10, 26, 8, 76, profileButtons);
+        profilesGroup.Controls.AddRange([profileLabel, profileInput, .. profileButtons]);
+
+        LayoutHelper.FlowButtons(PageMargin, 594, 6, 84, actionButtons);
+        closeButton.Width = LayoutHelper.ButtonWidth(closeButton, 76);
+        closeButton.Location = new Point(ClientSize.Width - 16 - closeButton.Width, 750);
 
         statusLabel = new Label
         {
             AutoSize = false,
-            Location = new Point(16, 564),
-            Size = new Size(608, 28),
+            Location = new Point(PageMargin, 628),
+            Size = new Size(contentWidth, 46),
             TextAlign = ContentAlignment.MiddleLeft
         };
+        layoutLabel.Width = contentWidth;
 
-        BuildGeneralTab(generalPage);
-        BuildOverlayTab(overlayPage);
+        BuildGeneralTab(generalPage, contentWidth - 16);
+        BuildOverlayTab(overlayPage, contentWidth - 16);
 
         refreshButton.Click += async (_, _) => await LoadConfigAsync();
         applyButton.Click += async (_, _) => await ApplyConfigAsync();
@@ -164,38 +323,63 @@ internal sealed class SettingsForm : Form
             feedbackGroup,
             powerGroup,
             performanceGroup,
+            gpioGroup,
             compatibilityGroup,
             profilesGroup,
-            refreshButton,
-            applyButton,
-            saveButton,
-            reconnectButton,
-            resetButton,
-            statusLabel
+            .. actionButtons,
+            statusLabel,
+            layoutLabel
         ]);
         Controls.AddRange([tabs, closeButton]);
 
+        ApplyConfigToControls(DongleConfig.WebConfigDefault);
         LoadGeneralSettingsToControls();
         LoadOverlaySettingsToControls();
         RefreshProfileList();
 
         Shown += async (_, _) => await LoadConfigAsync();
+        FormClosed += (_, _) => toolTip.Dispose();
     }
 
-    private void BuildGeneralTab(Control generalPage)
+    /// <summary>Width the General and Overlay tabs need for their checkboxes and label + number rows, page margins included.</summary>
+    private int GeneralAndOverlayRequiredWidth()
     {
-        var startupGroup = NewGroup("Windows startup", new Point(16, 16), new Size(592, 166));
+        CheckBox[] checkBoxes =
+        [
+            startWithWindowsInput,
+            automaticUpdateCheckInput,
+            automaticAppUpdateCheckInput,
+            overlayLowBatteryInput,
+            overlayPsButtonInput,
+            overlayChargingChangedInput,
+            overlayTrayLeftClickInput
+        ];
+        var checkBoxWidth = checkBoxes.Max(LayoutHelper.CheckBoxWidth) + 18 + 18;
+        var numberRowWidth = 18 + OverlayLabelWidth() + 14 + overlayLowBatteryThresholdInput.Width + 18;
+        return Math.Max(checkBoxWidth, numberRowWidth) + 16;
+    }
+
+    private int OverlayLabelWidth()
+    {
+        return Math.Max(180, new[] { AppStrings.LowBatteryThreshold, AppStrings.DisplayDuration }
+            .Max(text => LayoutHelper.TextWidth(text, Font)) + 4);
+    }
+
+    private void BuildGeneralTab(Control generalPage, int groupWidth)
+    {
+        var startupGroup = NewGroup(AppStrings.GroupWindowsStartup, new Point(16, 16), new Size(groupWidth, 196));
         startWithWindowsInput.Location = new Point(18, 32);
         automaticUpdateCheckInput.Location = new Point(18, 64);
         automaticAppUpdateCheckInput.Location = new Point(18, 94);
+        startupStatusLabel.Width = groupWidth - 22 - 18;
         startupGroup.Controls.AddRange([startWithWindowsInput, automaticUpdateCheckInput, automaticAppUpdateCheckInput, startupStatusLabel]);
 
-        var todoGroup = NewGroup("Planned", new Point(16, 198), new Size(592, 110));
+        var todoGroup = NewGroup(AppStrings.GroupPlanned, new Point(16, 228), new Size(groupWidth, 110));
         var todoLabel = new Label
         {
-            Text = "TODO: Audio Guard / Audio Check for detecting DS5Dongle speaker and microphone default-device issues.",
-            Location = new Point(18, 34),
-            Size = new Size(552, 44),
+            Text = AppStrings.PlannedAudioGuard,
+            Location = new Point(18, 30),
+            Size = new Size(groupWidth - 40, 62),
             TextAlign = ContentAlignment.MiddleLeft
         };
         todoGroup.Controls.Add(todoLabel);
@@ -226,7 +410,7 @@ internal sealed class SettingsForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Windows Startup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, ex.Message, AppStrings.WindowsStartupTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             startWithWindowsInput.Checked = StartupManager.IsEnabled();
             UpdateStartupStatus();
         }
@@ -235,13 +419,13 @@ internal sealed class SettingsForm : Form
     private void UpdateStartupStatus()
     {
         startupStatusLabel.Text = startWithWindowsInput.Checked
-            ? $"Enabled for current user.\nCommand: {StartupManager.CurrentCommand()}"
-            : "Disabled. This setting uses the current user's Windows Run registry key and does not require administrator rights.";
+            ? AppStrings.StartupEnabled(StartupManager.CurrentCommand())
+            : AppStrings.StartupDisabled;
     }
 
-    private void BuildOverlayTab(Control overlayPage)
+    private void BuildOverlayTab(Control overlayPage, int groupWidth)
     {
-        var triggersGroup = NewGroup("Overlay triggers", new Point(16, 16), new Size(592, 166));
+        var triggersGroup = NewGroup(AppStrings.GroupOverlayTriggers, new Point(16, 16), new Size(groupWidth, 166));
         overlayLowBatteryInput.Location = new Point(18, 30);
         overlayPsButtonInput.Location = new Point(18, 62);
         overlayChargingChangedInput.Location = new Point(18, 94);
@@ -253,11 +437,14 @@ internal sealed class SettingsForm : Form
             overlayTrayLeftClickInput
         ]);
 
-        var behaviorGroup = NewGroup("Overlay behavior", new Point(16, 198), new Size(592, 116));
-        var thresholdLabel = NewLabel("Low battery threshold (%)", new Point(18, 32), new Size(180, 22));
-        var durationLabel = NewLabel("Display duration (sec)", new Point(18, 72), new Size(180, 22));
-        overlayLowBatteryThresholdInput.Location = new Point(212, 30);
-        overlayDisplaySecondsInput.Location = new Point(212, 70);
+        var behaviorGroup = NewGroup(AppStrings.GroupOverlayBehavior, new Point(16, 198), new Size(groupWidth, 116));
+        var labelWidth = OverlayLabelWidth();
+        var thresholdLabel = NewLabel(AppStrings.LowBatteryThreshold);
+        thresholdLabel.SetBounds(18, 32, labelWidth, 22);
+        var durationLabel = NewLabel(AppStrings.DisplayDuration);
+        durationLabel.SetBounds(18, 72, labelWidth, 22);
+        overlayLowBatteryThresholdInput.Location = new Point(18 + labelWidth + 14, 30);
+        overlayDisplaySecondsInput.Location = new Point(18 + labelWidth + 14, 70);
         behaviorGroup.Controls.AddRange([
             thresholdLabel,
             overlayLowBatteryThresholdInput,
@@ -267,9 +454,9 @@ internal sealed class SettingsForm : Form
 
         var hintLabel = new Label
         {
-            Text = "Overlay settings are saved immediately. PS button overlay uses lightweight input-report polling and can be disabled here.",
-            Location = new Point(20, 334),
-            Size = new Size(580, 48),
+            Text = AppStrings.OverlayHint,
+            Location = new Point(20, 330),
+            Size = new Size(groupWidth - 12, 64),
             TextAlign = ContentAlignment.MiddleLeft
         };
 
@@ -345,7 +532,7 @@ internal sealed class SettingsForm : Form
         var name = SelectedProfileName();
         if (string.IsNullOrWhiteSpace(name) || !TryGetProfile(name, out var config))
         {
-            MessageBox.Show(this, "Select a saved profile first.", "Profiles", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, AppStrings.SelectProfileFirst, AppStrings.ProfilesTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
@@ -353,7 +540,7 @@ internal sealed class SettingsForm : Form
             .WithEditableSettingsFrom(config);
         currentConfig = mergedConfig;
         ApplyConfigToControls(mergedConfig);
-        statusLabel.Text = $"Profile loaded: {name}";
+        statusLabel.Text = AppStrings.ProfileLoaded(name);
     }
 
     private void SaveCurrentProfile()
@@ -368,14 +555,14 @@ internal sealed class SettingsForm : Form
         var name = dialog.ProfileName;
         if (BuiltInProfiles.ContainsKey(name))
         {
-            MessageBox.Show(this, "Built-in profiles cannot be overwritten. Choose a different name.", "Profiles", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, AppStrings.BuiltInProfileReadOnly, AppStrings.ProfilesTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
         appSettings.Profiles[name] = ReadConfigFromControls();
         appSettings.Save();
         RefreshProfileList(name);
-        statusLabel.Text = $"Profile saved: {name}";
+        statusLabel.Text = AppStrings.ProfileSaved(name);
     }
 
     private void DeleteSelectedProfile()
@@ -383,20 +570,20 @@ internal sealed class SettingsForm : Form
         var name = SelectedProfileName();
         if (BuiltInProfiles.ContainsKey(name))
         {
-            MessageBox.Show(this, "Built-in profiles cannot be deleted.", "Profiles", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, AppStrings.BuiltInProfileUndeletable, AppStrings.ProfilesTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
         if (string.IsNullOrWhiteSpace(name) || !appSettings.Profiles.ContainsKey(name))
         {
-            MessageBox.Show(this, "Select a saved profile first.", "Profiles", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, AppStrings.SelectProfileFirst, AppStrings.ProfilesTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
         var result = MessageBox.Show(
             this,
-            $"Delete profile '{name}'?",
-            "Delete Profile",
+            AppStrings.DeleteProfilePrompt(name),
+            AppStrings.DeleteProfileTitle,
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question);
         if (result != DialogResult.Yes)
@@ -407,7 +594,7 @@ internal sealed class SettingsForm : Form
         appSettings.Profiles.Remove(name);
         appSettings.Save();
         RefreshProfileList();
-        statusLabel.Text = $"Profile deleted: {name}";
+        statusLabel.Text = AppStrings.ProfileDeleted(name);
     }
 
     private string SelectedProfileName()
@@ -423,50 +610,51 @@ internal sealed class SettingsForm : Form
 
     private async Task LoadConfigAsync()
     {
-        await RunUiTaskAsync("Loading config...", async () =>
+        await RunUiTaskAsync(AppStrings.LoadingConfig, async () =>
         {
             var config = await client.ReadConfigAsync();
             if (config is null)
             {
-                throw new InvalidOperationException("Config is unavailable or unsupported.");
+                throw new InvalidOperationException(AppStrings.ConfigUnavailable);
             }
 
             currentConfig = config;
             lastSavedConfig = config;
+            layoutDetected = true;
             ApplyConfigToControls(config);
-            statusLabel.Text = "Config loaded.";
+            statusLabel.Text = AppStrings.ConfigLoaded;
         });
     }
 
     private async Task ApplyConfigAsync()
     {
-        await RunUiTaskAsync("Applying config...", async () =>
+        await RunUiTaskAsync(AppStrings.ApplyingConfig, async () =>
         {
             ClampInputs();
-            var config = ReadConfigFromControls();
-            await client.ApplyConfigAsync(config);
-            currentConfig = config;
-            statusLabel.Text = RequiresUsbReconnect(config, lastSavedConfig)
-                ? "Applied to RAM. Reconnect USB is required for polling/controller changes."
-                : "Applied to RAM.";
+            var requested = ReadConfigFromControls();
+            var applied = await client.ApplyConfigAsync(requested);
+            var effective = applied ?? requested;
+            currentConfig = effective;
+            ApplyConfigToControls(effective);
+            statusLabel.Text = DescribeApplyResult(AppStrings.AppliedToRam, requested, applied, RequiresUsbReconnect(effective, lastSavedConfig));
         });
     }
 
     private async Task SaveConfigAsync()
     {
-        await RunUiTaskAsync("Saving config...", async () =>
+        await RunUiTaskAsync(AppStrings.SavingConfig, async () =>
         {
             ClampInputs();
-            var config = ReadConfigFromControls();
-            var reconnectRequired = RequiresUsbReconnect(config, lastSavedConfig);
+            var requested = ReadConfigFromControls();
+            var applied = await client.ApplyConfigAsync(requested);
+            var effective = applied ?? requested;
+            var reconnectRequired = RequiresUsbReconnect(effective, lastSavedConfig);
 
-            await client.ApplyConfigAsync(config);
             await client.SaveConfigAsync();
-            currentConfig = config;
-            lastSavedConfig = config;
-            statusLabel.Text = reconnectRequired
-                ? "Saved to flash. Reconnect USB is required for polling/controller changes."
-                : "Saved to flash.";
+            currentConfig = effective;
+            lastSavedConfig = effective;
+            ApplyConfigToControls(effective);
+            statusLabel.Text = DescribeApplyResult(AppStrings.SavedToFlash, requested, applied, reconnectRequired);
 
             if (reconnectRequired)
             {
@@ -477,10 +665,10 @@ internal sealed class SettingsForm : Form
 
     private async Task ReconnectUsbAsync()
     {
-        await RunUiTaskAsync("Reconnecting USB...", async () =>
+        await RunUiTaskAsync(AppStrings.ReconnectingUsb, async () =>
         {
             await client.ReconnectUsbAsync();
-            statusLabel.Text = "USB reconnect requested.";
+            statusLabel.Text = AppStrings.UsbReconnectRequested;
         });
     }
 
@@ -502,7 +690,7 @@ internal sealed class SettingsForm : Form
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "DS5DongleTray", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            statusLabel.Text = "Failed.";
+            statusLabel.Text = AppStrings.Failed;
         }
         finally
         {
@@ -513,43 +701,197 @@ internal sealed class SettingsForm : Form
 
     private void ApplyConfigToControls(DongleConfig config)
     {
+        ConfigureForLayout(config);
         hapticsGainInput.Value = (decimal)config.HapticsGain;
         speakerGainInput.Value = config.SpeakerGain;
         triggerReductionInput.Value = config.TriggerReduction;
         inactiveTimeInput.Value = config.InactiveTimeMinutes;
         disablePicoLedInput.Checked = config.DisablePicoLed;
-        disableMicrophoneInput.Checked = config.DisableMicrophone;
-        disableSpeakerInput.Checked = config.DisableSpeaker;
+        SelectChoice(micSelectInput, config.MicSelect, AppStrings.UnknownValue(config.MicSelect));
+        SelectChoice(speakerSelectInput, config.SpeakerSelect, AppStrings.UnknownValue(config.SpeakerSelect));
         enableWakeInput.Checked = config.EnableWake;
-        pollingRateInput.SelectedIndex = config.PollingRateMode <= 2 ? config.PollingRateMode : 0;
+        SelectChoice(pollingRateInput, config.PollingRateMode, AppStrings.UnknownValue(config.PollingRateMode));
         audioBufferInput.Value = config.AudioBufferLength;
         controllerModeInput.SelectedIndex = config.ControllerMode <= 2 ? config.ControllerMode : 2;
         enableUsbSerialInput.Checked = config.EnableUsbSerial;
-        psShortcutEnabledInput.Checked = config.PsShortcutEnabled;
+        lockVolumeInput.Checked = config.LockVolume;
+        singlePacketInput.Checked = config.PacketMode == 1;
+        disconnectOnDockInput.Checked = config.DisconnectOnDock;
+        SelectChoice(statusGpioPinInput, config.StatusGpioPin, AppStrings.GpioPinName(config.StatusGpioPin));
+        SelectChoice(statusGpioModeInput, config.StatusGpioMode, AppStrings.UnknownValue(config.StatusGpioMode));
         ClampInputs();
+    }
+
+    /// <summary>Rebuilds layout-dependent choices and enables v0.8.0-only controls for the detected firmware layout.</summary>
+    private void ConfigureForLayout(DongleConfig config)
+    {
+        var layout = config.Layout;
+        var isV080 = layout == DongleConfigLayout.V080;
+        if (configuredLayout != layout)
+        {
+            SetChoices(pollingRateInput, isV080 ? PollingChoicesV080 : PollingChoicesLegacy);
+            SetChoices(micSelectInput, isV080 ? AudioRouteChoicesV080 : AudioRouteChoicesLegacy);
+            SetChoices(speakerSelectInput, isV080 ? AudioRouteChoicesV080 : AudioRouteChoicesLegacy);
+            configuredLayout = layout;
+        }
+
+        foreach (var control in v080Controls)
+        {
+            control.Enabled = isV080;
+            SetHelpNotice(control, isV080 ? null : AppStrings.RequiresV080);
+        }
+
+        UpdateStatusGpioModeEnabled();
+        layoutLabel.Text = layoutDetected
+            ? AppStrings.FirmwareLayout(config.LayoutText)
+            : AppStrings.FirmwareLayoutNotDetected(config.LayoutText);
+    }
+
+    /// <summary>Like the web config page, the mode only matters once a pin is chosen.</summary>
+    private void UpdateStatusGpioModeEnabled()
+    {
+        var isV080 = configuredLayout == DongleConfigLayout.V080;
+        var pinSelected = SelectedChoice(statusGpioPinInput, DongleConfig.StatusGpioDisabled) != DongleConfig.StatusGpioDisabled;
+        statusGpioModeInput.Enabled = isV080 && pinSelected;
+        SetHelpNotice(
+            statusGpioModeInput,
+            !isV080 ? AppStrings.RequiresV080
+            : pinSelected ? null
+            : AppStrings.SelectGpioPinFirst);
+    }
+
+    /// <summary>Registers an item's base help text on its label and input controls.</summary>
+    private void RegisterHelp(Control key, string baseText, params Control[] targets)
+    {
+        helpItems[key] = new HelpItem(baseText, targets);
+        SetHelpNotice(key, null);
+    }
+
+    /// <summary>Shows the base help, with an optional condition notice on the line below it.</summary>
+    private void SetHelpNotice(Control key, string? notice)
+    {
+        if (!helpItems.TryGetValue(key, out var item))
+        {
+            return;
+        }
+
+        var text = string.IsNullOrEmpty(notice) ? item.BaseText : $"{item.BaseText}\n{notice}";
+        foreach (var target in item.Targets)
+        {
+            currentHelpText[target] = text;
+            toolTip.SetToolTip(target, text);
+        }
+    }
+
+    /// <summary>
+    /// Windows sends no mouse messages to a disabled control, so a disabled checkbox never shows its tooltip.
+    /// Its GroupBox still receives them: while the pointer is over the disabled checkbox, show the help from
+    /// the group, just below the checkbox. Owner and coordinates are both in the GroupBox's client frame.
+    /// </summary>
+    private void AttachDisabledCheckBoxHelp(GroupBox group, CheckBox checkBox)
+    {
+        group.MouseMove += (_, e) =>
+        {
+            var overDisabledCheckBox = !checkBox.Enabled && checkBox.Bounds.Contains(e.Location);
+            if (overDisabledCheckBox && currentHelpText.TryGetValue(checkBox, out var text))
+            {
+                if (!ReferenceEquals(disabledHoverControl, checkBox))
+                {
+                    HideDisabledCheckBoxHelp();
+                    disabledHoverControl = checkBox;
+                    disabledHoverOwner = group;
+                    toolTip.Show(text, group, checkBox.Left, checkBox.Bottom + 2, toolTip.AutoPopDelay);
+                }
+
+                return;
+            }
+
+            if (ReferenceEquals(disabledHoverControl, checkBox))
+            {
+                HideDisabledCheckBoxHelp();
+            }
+        };
+        group.MouseLeave += (_, _) =>
+        {
+            if (ReferenceEquals(disabledHoverControl, checkBox))
+            {
+                HideDisabledCheckBoxHelp();
+            }
+        };
+    }
+
+    private void HideDisabledCheckBoxHelp()
+    {
+        if (disabledHoverOwner is not null)
+        {
+            toolTip.Hide(disabledHoverOwner);
+        }
+
+        disabledHoverControl = null;
+        disabledHoverOwner = null;
     }
 
     private DongleConfig ReadConfigFromControls()
     {
         var baseConfig = currentConfig ?? DongleConfig.WebConfigDefault;
 
-        return baseConfig with
+        var config = baseConfig with
         {
             HapticsGain = (float)hapticsGainInput.Value,
             SpeakerGain = (byte)speakerGainInput.Value,
             InactiveTimeMinutes = (byte)inactiveTimeInput.Value,
             DisableInactiveDisconnect = inactiveTimeInput.Value == 0,
             DisablePicoLed = disablePicoLedInput.Checked,
-            DisableMicrophone = disableMicrophoneInput.Checked,
-            DisableSpeaker = disableSpeakerInput.Checked,
+            MicSelect = SelectedChoice(micSelectInput, baseConfig.MicSelect),
+            SpeakerSelect = SelectedChoice(speakerSelectInput, baseConfig.SpeakerSelect),
             EnableWake = enableWakeInput.Checked,
-            PollingRateMode = (byte)pollingRateInput.SelectedIndex,
+            PollingRateMode = SelectedChoice(pollingRateInput, baseConfig.PollingRateMode),
             AudioBufferLength = (byte)audioBufferInput.Value,
             ControllerMode = (byte)controllerModeInput.SelectedIndex,
             EnableUsbSerial = enableUsbSerialInput.Checked,
-            PsShortcutEnabled = psShortcutEnabledInput.Checked,
             TriggerReduction = (byte)triggerReductionInput.Value
         };
+
+        if (baseConfig.Layout != DongleConfigLayout.V080)
+        {
+            return config;
+        }
+
+        return config with
+        {
+            LockVolume = lockVolumeInput.Checked,
+            PacketMode = singlePacketInput.Checked ? (byte)1 : (byte)0,
+            DisconnectOnDock = disconnectOnDockInput.Checked,
+            StatusGpioPin = SelectedChoice(statusGpioPinInput, baseConfig.StatusGpioPin),
+            StatusGpioMode = SelectedChoice(statusGpioModeInput, baseConfig.StatusGpioMode)
+        };
+    }
+
+    /// <summary>Builds the status line after 0xF6 + 0x01, comparing what was sent with what 0xF7 read back.</summary>
+    private static string DescribeApplyResult(string prefix, DongleConfig requested, DongleConfig? applied, bool reconnectRequired)
+    {
+        var parts = new List<string> { prefix };
+        if (applied is null)
+        {
+            parts.Add(AppStrings.ReadBackFailed);
+        }
+        else if (requested.Layout == DongleConfigLayout.V080
+                 && requested.StatusGpioPin != DongleConfig.StatusGpioDisabled
+                 && applied.StatusGpioPin == DongleConfig.StatusGpioDisabled)
+        {
+            parts.Add(AppStrings.GpioRejected(requested.StatusGpioPin));
+        }
+        else if (!requested.ToPayload().AsSpan().SequenceEqual(applied.ToPayload()))
+        {
+            parts.Add(AppStrings.ValuesAdjusted);
+        }
+
+        if (reconnectRequired)
+        {
+            parts.Add(AppStrings.ReconnectRequiredNote);
+        }
+
+        return string.Join(" ", parts);
     }
 
     private void ClampInputs()
@@ -565,8 +907,8 @@ internal sealed class SettingsForm : Form
     {
         var result = MessageBox.Show(
             this,
-            "A USB descriptor setting changed. Windows will not observe it until USB is reconnected.\n\nReconnect USB now?",
-            "Reconnect USB Required",
+            AppStrings.ReconnectRequiredPrompt,
+            AppStrings.ReconnectRequiredTitle,
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question);
 
@@ -578,19 +920,15 @@ internal sealed class SettingsForm : Form
 
     private void ResetToDefaults()
     {
-        currentConfig = DongleConfig.WebConfigDefault;
+        // Keep the device's raw bytes and layout; only editable settings return to firmware defaults.
+        currentConfig = (currentConfig ?? DongleConfig.WebConfigDefault).ResetEditableSettings();
         ApplyConfigToControls(currentConfig);
-        statusLabel.Text = "Defaults loaded. Click Apply or Save to send them to the dongle.";
+        statusLabel.Text = AppStrings.DefaultsLoaded;
     }
 
     private static bool RequiresUsbReconnect(DongleConfig config, DongleConfig? previousConfig)
     {
-        return previousConfig is not null
-            && (config.PollingRateMode != previousConfig.PollingRateMode
-                || config.ControllerMode != previousConfig.ControllerMode
-                || config.EnableUsbSerial != previousConfig.EnableUsbSerial
-                || config.PsShortcutEnabled != previousConfig.PsShortcutEnabled
-                || config.EnableWake != previousConfig.EnableWake);
+        return config.RequiresUsbReconnect(previousConfig);
     }
 
     private static GroupBox NewGroup(string text, Point location, Size size)
@@ -603,15 +941,22 @@ internal sealed class SettingsForm : Form
         };
     }
 
-    private static Label NewLabel(string text, Point location, Size size)
+    private static Label NewLabel(string text)
     {
         return new Label
         {
             Text = text,
-            Location = location,
-            Size = size,
             TextAlign = ContentAlignment.MiddleLeft
         };
+    }
+
+    /// <summary>Places a title label and its choice box on one row; the box fills the rest of the group.</summary>
+    private static void PlaceRow(Label label, ComboBox input, int y, int labelColumn, int groupWidth)
+    {
+        label.SetBounds(RowLeft, y + 2, labelColumn, 22);
+        input.Location = new Point(RowLeft + labelColumn + RowGap, y);
+        input.Width = groupWidth - input.Left - RowRight;
+        LayoutHelper.FitDropDown(input);
     }
 
     private static ComboBox NewComboBox(string[] items)
@@ -628,6 +973,40 @@ internal sealed class SettingsForm : Form
         }
 
         return comboBox;
+    }
+
+    private static void SetChoices(ComboBox comboBox, IReadOnlyList<ChoiceItem> choices)
+    {
+        comboBox.BeginUpdate();
+        comboBox.Items.Clear();
+        foreach (var choice in choices)
+        {
+            comboBox.Items.Add(choice);
+        }
+
+        comboBox.EndUpdate();
+        comboBox.SelectedIndex = choices.Count > 0 ? 0 : -1;
+        LayoutHelper.FitDropDown(comboBox);
+    }
+
+    /// <summary>Selects the item with the given firmware value, adding one if the value is not listed so it survives Apply.</summary>
+    private static void SelectChoice(ComboBox comboBox, byte value, string fallbackText)
+    {
+        for (var i = 0; i < comboBox.Items.Count; i++)
+        {
+            if (comboBox.Items[i] is ChoiceItem item && item.Value == value)
+            {
+                comboBox.SelectedIndex = i;
+                return;
+            }
+        }
+
+        comboBox.SelectedIndex = comboBox.Items.Add(new ChoiceItem(value, fallbackText));
+    }
+
+    private static byte SelectedChoice(ComboBox comboBox, byte fallback)
+    {
+        return comboBox.SelectedItem is ChoiceItem item ? item.Value : fallback;
     }
 
     private static NumericUpDown NewNumericInput(int min, int max, int increment)
@@ -668,7 +1047,7 @@ internal sealed class SliderInput : UserControl
         {
             Text = labelText,
             Location = new Point(0, 0),
-            Size = new Size(150, 20),
+            Size = new Size(268, 20),
             TextAlign = ContentAlignment.MiddleLeft
         };
 
@@ -698,7 +1077,22 @@ internal sealed class SliderInput : UserControl
         numericInput.Leave += (_, _) => Clamp();
 
         Controls.AddRange([label, trackBar, numericInput]);
+        TitleLabel = label;
         Value = min;
+    }
+
+    /// <summary>The item title; the only part of the slider that carries a tooltip.</summary>
+    public Label TitleLabel { get; }
+
+    public int TitleTextWidth => LayoutHelper.TextWidth(TitleLabel.Text, TitleLabel.Font);
+
+    /// <summary>Resizes the slider: the title spans the width, the number box stays right, the track fills the rest.</summary>
+    public void SetWidth(int width)
+    {
+        Width = width;
+        TitleLabel.Width = width;
+        trackBar.Width = width - 90;
+        numericInput.Left = width - 84;
     }
 
     public decimal Value
@@ -770,7 +1164,7 @@ internal sealed class ProfileNameForm : Form
 
     public ProfileNameForm(string? currentName)
     {
-        Text = "Save Profile";
+        Text = AppStrings.SaveProfileTitle;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
@@ -780,7 +1174,7 @@ internal sealed class ProfileNameForm : Form
 
         var label = new Label
         {
-            Text = "Profile name",
+            Text = AppStrings.ProfileName,
             Location = new Point(16, 18),
             Size = new Size(328, 22),
             TextAlign = ContentAlignment.MiddleLeft
@@ -793,8 +1187,10 @@ internal sealed class ProfileNameForm : Form
             Text = currentName ?? ""
         };
 
-        var okButton = new Button { Text = "Save", Location = new Point(176, 88), Size = new Size(80, 30), DialogResult = DialogResult.OK };
-        var cancelButton = new Button { Text = "Cancel", Location = new Point(264, 88), Size = new Size(80, 30), DialogResult = DialogResult.Cancel };
+        var okButton = new Button { Text = AppStrings.Save, Height = 30, DialogResult = DialogResult.OK };
+        var cancelButton = new Button { Text = AppStrings.Cancel, Height = 30, DialogResult = DialogResult.Cancel };
+        var buttonsWidth = LayoutHelper.FlowWidth(8, 80, okButton, cancelButton);
+        LayoutHelper.FlowButtons(344 - buttonsWidth, 88, 8, 80, okButton, cancelButton);
 
         AcceptButton = okButton;
         CancelButton = cancelButton;
@@ -807,7 +1203,7 @@ internal sealed class ProfileNameForm : Form
     {
         if (DialogResult == DialogResult.OK && string.IsNullOrWhiteSpace(ProfileName))
         {
-            MessageBox.Show(this, "Enter a profile name.", "Save Profile", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, AppStrings.EnterProfileName, AppStrings.SaveProfileTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
             e.Cancel = true;
             return;
         }
@@ -815,3 +1211,12 @@ internal sealed class ProfileNameForm : Form
         base.OnFormClosing(e);
     }
 }
+
+/// <summary>A combo box entry that carries the raw firmware value behind its label.</summary>
+internal sealed record ChoiceItem(byte Value, string Text)
+{
+    public override string ToString() => Text;
+}
+
+/// <summary>Help text for one Firmware tab item and the controls (label and input) that show it.</summary>
+internal sealed record HelpItem(string BaseText, Control[] Targets);

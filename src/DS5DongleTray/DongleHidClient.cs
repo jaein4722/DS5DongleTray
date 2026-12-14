@@ -19,6 +19,7 @@ internal sealed class DongleHidClient
     private const byte CommandSaveConfig = 0x02;
     private const byte CommandReconnectUsb = 0x03;
     private const byte CommandEnterBootloader = 0x04;
+    private const int SetReportSettleDelayMs = 50;
     private string? lastDevicePath;
 
     private static readonly (int Vid, int Pid)[] CandidateIds =
@@ -57,9 +58,9 @@ internal sealed class DongleHidClient
                     }
 
                     lastDevicePath = hidDevice.DevicePath;
-                    var rssi = TryReadRssi(stream);
+                    var (rssi, audio) = TryReadRssi(stream);
                     var battery = TryReadBatteryFromInput(hidDevice, stream);
-                    var config = TryReadConfig(stream, out var configUnsupported);
+                    var config = TryReadConfig(stream, firmware, out var configUnsupported);
 
                     return new DongleSnapshot
                     {
@@ -67,6 +68,7 @@ internal sealed class DongleHidClient
                         DevicePath = hidDevice.DevicePath,
                         FirmwareVersion = firmware,
                         Rssi = rssi,
+                        Audio = audio,
                         Battery = battery,
                         Config = config,
                         BatteryUnsupported = false,
@@ -88,8 +90,9 @@ internal sealed class DongleHidClient
     {
         return Task.Run(() =>
         {
-            using var stream = OpenDongleStream();
-            return TryReadConfig(stream, out _);
+            var opened = OpenDongleDeviceStream();
+            using var stream = opened.Stream;
+            return TryReadConfig(stream, opened.Firmware, out _);
         });
     }
 
@@ -103,15 +106,22 @@ internal sealed class DongleHidClient
         });
     }
 
-    public Task ApplyConfigAsync(DongleConfig config)
+    /// <summary>
+    /// Sends 0xF6 + 0x01 with the full raw-preserving body, then reads 0xF7 back. The read acts as an
+    /// ordering barrier before a following save and returns the values after firmware validation.
+    /// </summary>
+    public Task<DongleConfig?> ApplyConfigAsync(DongleConfig config)
     {
         return Task.Run(() =>
         {
-            using var stream = OpenDongleStream();
+            var opened = OpenDongleDeviceStream();
+            using var stream = opened.Stream;
             var payload = config.ToPayload();
             var report = NewCommandReport(CommandApplyConfig);
-            Buffer.BlockCopy(payload, 0, report, 2, payload.Length);
+            Buffer.BlockCopy(payload, 0, report, 2, Math.Min(payload.Length, report.Length - 2));
             stream.SetFeature(report);
+            Thread.Sleep(SetReportSettleDelayMs);
+            return TryReadConfig(stream, opened.Firmware, out _);
         });
     }
 
@@ -133,7 +143,7 @@ internal sealed class DongleHidClient
             if (!snapshot.SupportsTrayFirmwareUpdate)
             {
                 throw new InvalidOperationException(
-                    $"Firmware update requires custom firmware with '-custom' in the version string. Current firmware: {snapshot.FirmwareVersion ?? "unknown"}.");
+                    AppStrings.BootloaderRequiresCustom(snapshot.FirmwareVersion));
             }
 
             using var stream = OpenDongleStream();
@@ -158,7 +168,7 @@ internal sealed class DongleHidClient
         return OpenDongleDeviceStream().Stream;
     }
 
-    private (HidDevice Device, HidStream Stream) OpenInputDeviceStream()
+    private (HidDevice Device, HidStream Stream, string? Firmware) OpenInputDeviceStream()
     {
         var cachedDevice = FindCachedDevice();
         if (cachedDevice is not null)
@@ -169,7 +179,7 @@ internal sealed class DongleHidClient
                 {
                     stream.ReadTimeout = 100;
                     stream.WriteTimeout = 100;
-                    return (cachedDevice, stream);
+                    return (cachedDevice, stream, null);
                 }
             }
             catch (Exception ex)
@@ -192,7 +202,7 @@ internal sealed class DongleHidClient
             .FirstOrDefault(device => string.Equals(device.DevicePath, lastDevicePath, StringComparison.OrdinalIgnoreCase));
     }
 
-    private (HidDevice Device, HidStream Stream) OpenDongleDeviceStream()
+    private (HidDevice Device, HidStream Stream, string Firmware) OpenDongleDeviceStream()
     {
         foreach (var hidDevice in EnumerateCandidates())
         {
@@ -210,7 +220,7 @@ internal sealed class DongleHidClient
                 if (!string.IsNullOrWhiteSpace(firmware))
                 {
                     lastDevicePath = hidDevice.DevicePath;
-                    return (hidDevice, stream);
+                    return (hidDevice, stream, firmware);
                 }
 
                 stream.Dispose();
@@ -221,7 +231,7 @@ internal sealed class DongleHidClient
             }
         }
 
-        throw new InvalidOperationException("DS5Dongle was not found.");
+        throw new InvalidOperationException(AppStrings.DongleNotFound);
     }
 
     private static string? TryReadFirmware(HidStream stream)
@@ -244,17 +254,18 @@ internal sealed class DongleHidClient
         }
     }
 
-    private static int? TryReadRssi(HidStream stream)
+    /// <summary>0xF9: byte0 = RSSI (int8), byte1 = audio gating flags (bit7 marks the byte as valid).</summary>
+    private static (int? Rssi, DongleAudioState? Audio) TryReadRssi(HidStream stream)
     {
         try
         {
             var report = GetFeature(stream, ReportRssi);
-            return unchecked((sbyte)report[1]);
+            return (unchecked((sbyte)report[1]), DongleAudioState.FromFlags(report[2]));
         }
         catch (Exception ex)
         {
             Log($"RSSI read failed: {ex.GetType().Name}: {ex.Message}");
-            return null;
+            return (null, null);
         }
     }
 
@@ -317,14 +328,15 @@ internal sealed class DongleHidClient
         return null;
     }
 
-    private static DongleConfig? TryReadConfig(HidStream stream, out bool unsupported)
+    private static DongleConfig? TryReadConfig(HidStream stream, string? firmwareVersion, out bool unsupported)
     {
         unsupported = false;
 
         try
         {
             var report = GetFeature(stream, ReportConfig);
-            var config = DongleConfig.FromFeaturePayload(report);
+            var config = DongleConfig.FromFeaturePayload(report, firmwareVersion);
+            Log($"Config read: version={config.ConfigVersion}, layout={config.Layout}, firmware={firmwareVersion ?? "unknown"}.");
             unsupported = !config.IsSupported;
             return unsupported ? null : config;
         }

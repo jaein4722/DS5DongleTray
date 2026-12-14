@@ -8,6 +8,7 @@ internal sealed record DongleSnapshot
     public string? DevicePath { get; init; }
     public string? FirmwareVersion { get; init; }
     public int? Rssi { get; init; }
+    public DongleAudioState? Audio { get; init; }
     public BatteryStatus? Battery { get; init; }
     public DongleConfig? Config { get; init; }
     public bool BatteryUnsupported { get; init; }
@@ -23,32 +24,35 @@ internal sealed record DongleSnapshot
         {
             if (!DeviceFound)
             {
-                return "DS5Dongle: not connected";
+                return AppStrings.TooltipNotConnected;
             }
 
             if (BatteryUnsupported)
             {
-                return "DS5Dongle: battery unsupported by firmware";
+                return AppStrings.TooltipBatteryUnsupported;
             }
 
             if (Battery is null)
             {
-                return "DS5Dongle: battery unknown";
+                return AppStrings.TooltipBatteryUnknown;
             }
 
             if (!Battery.IsConnected)
             {
-                return "DS5Dongle Controller: disconnected";
+                return AppStrings.TooltipControllerDisconnected;
             }
 
-            if (!Battery.HasKnownLevel)
-            {
-                return "DS5Dongle Battery: unknown";
-            }
+            var batteryText = Battery.HasKnownLevel
+                ? AppStrings.TooltipBattery(Battery.Percent, Battery.StateName)
+                : AppStrings.TooltipBatteryLevelUnknown;
 
-            return $"DS5Dongle Battery: {Battery.Percent}% - {Battery.StateName}";
+            return Audio is null ? batteryText : $"{batteryText}\n{Audio.ShortText}";
         }
     }
+
+    public string AudioMenuText => !DeviceFound
+        ? AppStrings.AudioNotConnected
+        : Audio?.MenuText ?? AppStrings.AudioUnknown;
 
     public string BatteryMenuText
     {
@@ -56,15 +60,15 @@ internal sealed record DongleSnapshot
         {
             if (!DeviceFound)
             {
-                return "Battery: not connected";
+                return AppStrings.BatteryNotConnectedMenu;
             }
 
             if (BatteryUnsupported)
             {
-                return "Battery: unsupported";
+                return AppStrings.BatteryUnsupportedMenu;
             }
 
-            return Battery?.DisplayText ?? "Battery: unknown";
+            return Battery?.DisplayText ?? AppStrings.BatteryUnknownMenu;
         }
     }
 
@@ -80,8 +84,9 @@ internal sealed record DongleSnapshot
 
         sb.AppendLine($"Firmware: {FirmwareVersion ?? "unsupported or unavailable"}");
         sb.AppendLine($"RSSI: {(Rssi.HasValue ? Rssi.Value.ToString() : "unsupported or unavailable")}");
+        sb.AppendLine(AudioMenuText);
         sb.AppendLine(BatteryMenuText);
-        sb.AppendLine(Config is null ? "Config: unsupported or unavailable" : $"Config: v{Config.ConfigVersion}, haptics {Config.HapticsGain:0.##}x, polling {Config.PollingRateText}");
+        sb.AppendLine(Config is null ? "Config: unsupported or unavailable" : $"Config: v{Config.ConfigVersion} ({Config.LayoutText}), haptics {Config.HapticsGain:0.##}x, polling {Config.PollingRateText}");
 
         if (!string.IsNullOrWhiteSpace(Error))
         {
@@ -90,4 +95,27 @@ internal sealed record DongleSnapshot
 
         return sb.ToString();
     }
+}
+
+/// <summary>
+/// Audio gating state from 0xF9 byte 1: bit7 = valid marker, bit0 = controller mic streaming,
+/// bit1 = controller speaker driven. Firmware without the byte leaves it 0 (marker unset).
+/// </summary>
+internal sealed record DongleAudioState(bool MicActive, bool SpeakerActive)
+{
+    private const byte ValidMarker = 0x80;
+    private const byte MicActiveBit = 0x01;
+    private const byte SpeakerActiveBit = 0x02;
+
+    public string ShortText => AppStrings.AudioShort(MicActive, SpeakerActive);
+
+    public string MenuText => AppStrings.AudioMenu(ShortText);
+
+    public static DongleAudioState? FromFlags(byte flags)
+    {
+        return (flags & ValidMarker) == 0
+            ? null
+            : new DongleAudioState((flags & MicActiveBit) != 0, (flags & SpeakerActiveBit) != 0);
+    }
+
 }

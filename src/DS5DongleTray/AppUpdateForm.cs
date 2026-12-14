@@ -20,23 +20,30 @@ internal sealed class AppUpdateForm : Form
     {
         this.updater = updater;
 
-        Text = "DS5DongleTray App Update";
+        Text = AppStrings.AppUpdateTitle;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         MinimizeBox = false;
         MaximizeBox = false;
         ShowInTaskbar = true;
-        ClientSize = new Size(520, 250);
+        updateButton = new Button { Text = AppStrings.UpdateApp, Height = 30, Enabled = false };
+        downloadButton = new Button { Text = AppStrings.Download, Height = 30, Enabled = false };
+        openReleaseButton = new Button { Text = AppStrings.OpenRelease, Height = 30, Enabled = false };
+        var closeButton = new Button { Text = AppStrings.Close, Height = 30 };
+        Button[] actionButtons = [updateButton, downloadButton, openReleaseButton];
 
-        currentVersionLabel = NewLabel($"Current app: {AppUpdater.CurrentVersion}", new Point(16, 18), new Size(488, 24));
-        latestVersionLabel = NewLabel("Latest release: checking...", new Point(16, 48), new Size(488, 24));
-        assetLabel = NewLabel("Asset: checking...", new Point(16, 78), new Size(488, 24));
-        statusLabel = NewLabel("", new Point(16, 118), new Size(488, 50));
+        // The action row and the right-aligned Close button must not overlap, whatever the language.
+        closeButton.Width = LayoutHelper.ButtonWidth(closeButton, 80);
+        var width = Math.Max(520, 16 + LayoutHelper.FlowWidth(8, 92, actionButtons) + 16 + closeButton.Width + 16);
+        ClientSize = new Size(width, 250);
 
-        updateButton = new Button { Text = "Update App", Location = new Point(16, 178), Size = new Size(104, 30), Enabled = false };
-        downloadButton = new Button { Text = "Download", Location = new Point(128, 178), Size = new Size(92, 30), Enabled = false };
-        openReleaseButton = new Button { Text = "Open Release", Location = new Point(228, 178), Size = new Size(108, 30), Enabled = false };
-        var closeButton = new Button { Text = "Close", Location = new Point(424, 204), Size = new Size(80, 30) };
+        currentVersionLabel = NewLabel(AppStrings.CurrentApp(AppUpdater.CurrentVersion), new Point(16, 18), new Size(width - 32, 24));
+        latestVersionLabel = NewLabel(AppStrings.LatestReleaseChecking, new Point(16, 48), new Size(width - 32, 24));
+        assetLabel = NewLabel(AppStrings.AssetChecking, new Point(16, 78), new Size(width - 32, 24));
+        statusLabel = NewLabel("", new Point(16, 118), new Size(width - 32, 50));
+
+        LayoutHelper.FlowButtons(16, 178, 8, 92, actionButtons);
+        closeButton.Location = new Point(width - 16 - closeButton.Width, 204);
 
         updateButton.Click += async (_, _) => await UpdateAppAsync();
         downloadButton.Click += async (_, _) => await DownloadAppAsync();
@@ -72,19 +79,19 @@ internal sealed class AppUpdateForm : Form
             latestRelease = result.LatestRelease;
             latestStatus = result.Status;
 
-            latestVersionLabel.Text = $"Latest release: {latestRelease.Tag}";
-            assetLabel.Text = $"Asset: {latestRelease.Asset.Name}";
+            latestVersionLabel.Text = AppStrings.LatestRelease(latestRelease.Tag);
+            assetLabel.Text = AppStrings.Asset(latestRelease.Asset.Name);
             statusLabel.Text = latestStatus == FirmwareVersionStatus.UpdateAvailable
                 ? AppUpdater.CanSelfUpdate(out var reason)
-                    ? "Update available. The app will restart after updating."
-                    : $"Update available. Automatic replacement is unavailable: {reason}"
-                : "Current app is already up to date.";
+                    ? AppStrings.AppUpdateAvailableRestart
+                    : AppStrings.AppUpdateAvailableNoSelfUpdate(reason)
+                : AppStrings.AppUpToDate;
 
             openReleaseButton.Enabled = true;
         }
         catch (Exception ex)
         {
-            statusLabel.Text = $"Could not check app releases: {ex.Message}";
+            statusLabel.Text = AppStrings.CouldNotCheckAppReleases(ex.Message);
             latestStatus = FirmwareVersionStatus.Unknown;
         }
         finally
@@ -102,14 +109,14 @@ internal sealed class AppUpdateForm : Form
 
         if (!AppUpdater.CanSelfUpdate(out var reason))
         {
-            MessageBox.Show(this, reason, "App Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, reason, AppStrings.AppUpdateDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
         var confirm = MessageBox.Show(
             this,
-            "DS5DongleTray will download the latest exe, close itself, replace the current exe, and restart. Continue?",
-            "Update App",
+            AppStrings.ConfirmAppUpdate,
+            AppStrings.UpdateAppTitle,
             MessageBoxButtons.OKCancel,
             MessageBoxIcon.Question);
         if (confirm != DialogResult.OK)
@@ -123,14 +130,14 @@ internal sealed class AppUpdateForm : Form
         try
         {
             var download = await updater.DownloadLatestAsync(latestRelease, useTempDirectory: true, progress);
-            statusLabel.Text = "Starting updater...";
+            statusLabel.Text = AppStrings.StartingUpdater;
             AppUpdater.StartSelfUpdate(download.DownloadPath);
             Application.Exit();
         }
         catch (Exception ex)
         {
-            statusLabel.Text = $"App update failed: {ex.Message}";
-            MessageBox.Show(this, ex.Message, "App Update Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            statusLabel.Text = AppStrings.AppUpdateFailed(ex.Message);
+            MessageBox.Show(this, ex.Message, AppStrings.AppUpdateFailedTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             SetBusy(false);
         }
     }
@@ -148,12 +155,12 @@ internal sealed class AppUpdateForm : Form
         try
         {
             var download = await updater.DownloadLatestAsync(latestRelease, useTempDirectory: false, progress);
-            statusLabel.Text = $"Downloaded to {download.DownloadPath}.";
+            statusLabel.Text = AppStrings.DownloadedTo(download.DownloadPath);
         }
         catch (Exception ex)
         {
-            statusLabel.Text = $"Download failed: {ex.Message}";
-            MessageBox.Show(this, ex.Message, "App Download Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            statusLabel.Text = AppStrings.DownloadFailed(ex.Message);
+            MessageBox.Show(this, ex.Message, AppStrings.AppDownloadFailedTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {

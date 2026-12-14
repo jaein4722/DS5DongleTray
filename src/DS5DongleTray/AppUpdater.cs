@@ -59,7 +59,7 @@ internal sealed class AppUpdater
         var exeAsset = assets.FirstOrDefault(asset =>
             asset.Name.EndsWith("-win-x64.exe", StringComparison.OrdinalIgnoreCase) ||
             asset.Name.Equals("DS5DongleTray.exe", StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException("Latest release does not contain a Windows x64 .exe asset.");
+            ?? throw new InvalidOperationException(AppStrings.NoWindowsExeAsset);
 
         var shaAsset = assets.FirstOrDefault(asset =>
             asset.Name.Equals($"{exeAsset.Name}.sha256", StringComparison.OrdinalIgnoreCase));
@@ -71,18 +71,18 @@ internal sealed class AppUpdater
     {
         var directory = useTempDirectory ? Path.GetTempPath() : GetDownloadsDirectory();
         var destination = Path.Combine(directory, release.Asset.Name);
-        progress?.Report($"Downloading {release.Asset.Name}...");
+        progress?.Report(AppStrings.Downloading(release.Asset.Name));
         await DownloadFileAsync(release.Asset.DownloadUrl, destination, cancellationToken).ConfigureAwait(false);
 
         if (release.Sha256Asset is not null)
         {
-            progress?.Report("Verifying SHA256...");
+            progress?.Report(AppStrings.VerifyingSha256);
             var shaPath = Path.Combine(directory, release.Sha256Asset.Name);
             await DownloadFileAsync(release.Sha256Asset.DownloadUrl, shaPath, cancellationToken).ConfigureAwait(false);
             VerifySha256(destination, shaPath);
         }
 
-        progress?.Report($"Downloaded to {destination}.");
+        progress?.Report(AppStrings.DownloadedTo(destination));
         return new AppDownloadResult(release, destination);
     }
 
@@ -91,7 +91,7 @@ internal sealed class AppUpdater
         var path = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
-            reason = "The app is not running as a standalone exe.";
+            reason = AppStrings.NotStandaloneExe;
             return false;
         }
 
@@ -99,7 +99,7 @@ internal sealed class AppUpdater
         if (!fileName.Equals("DS5DongleTray.exe", StringComparison.OrdinalIgnoreCase) &&
             !fileName.StartsWith("DS5DongleTray-", StringComparison.OrdinalIgnoreCase))
         {
-            reason = $"Unexpected executable name: {fileName}";
+            reason = AppStrings.UnexpectedExecutableName(fileName);
             return false;
         }
 
@@ -108,7 +108,7 @@ internal sealed class AppUpdater
             var directory = Path.GetDirectoryName(path);
             if (string.IsNullOrWhiteSpace(directory))
             {
-                reason = "The executable directory could not be determined.";
+                reason = AppStrings.ExeDirectoryUnknown;
                 return false;
             }
 
@@ -120,7 +120,7 @@ internal sealed class AppUpdater
         }
         catch (Exception ex)
         {
-            reason = $"The executable directory is not writable: {ex.Message}";
+            reason = AppStrings.ExeDirectoryNotWritable(ex.Message);
             return false;
         }
     }
@@ -128,9 +128,9 @@ internal sealed class AppUpdater
     public static void StartSelfUpdate(string newExePath)
     {
         var target = Environment.ProcessPath
-            ?? throw new InvalidOperationException("The current executable path could not be determined.");
+            ?? throw new InvalidOperationException(AppStrings.ExePathUnknown);
         var targetDirectory = Path.GetDirectoryName(target)
-            ?? throw new InvalidOperationException("The current executable directory could not be determined.");
+            ?? throw new InvalidOperationException(AppStrings.ExeDirectoryUnknown);
         var updatedTarget = Path.Combine(targetDirectory, Path.GetFileName(newExePath));
         var scriptPath = Path.Combine(Path.GetTempPath(), $"DS5DongleTrayUpdate-{Guid.NewGuid():N}.cmd");
         var pid = Environment.ProcessId;
@@ -184,14 +184,14 @@ internal sealed class AppUpdater
             .FirstOrDefault(part => part.Length == 64 && part.All(Uri.IsHexDigit));
         if (string.IsNullOrWhiteSpace(expected))
         {
-            throw new InvalidOperationException("SHA256 checksum file did not contain a valid hash.");
+            throw new InvalidOperationException(AppStrings.ChecksumInvalid);
         }
 
         using var stream = File.OpenRead(filePath);
         var actual = Convert.ToHexString(SHA256.HashData(stream));
         if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("Downloaded app update failed SHA256 verification.");
+            throw new InvalidOperationException(AppStrings.ChecksumMismatch);
         }
     }
 

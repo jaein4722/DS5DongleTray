@@ -8,6 +8,8 @@ internal static class Program
     [STAThread]
     private static async Task Main(string[] args)
     {
+        AppStrings.Initialize(args);
+
         if (args.Any(arg => string.Equals(arg, "--once", StringComparison.OrdinalIgnoreCase)))
         {
             ConsoleHelper.Attach();
@@ -34,7 +36,7 @@ internal static class Program
     {
         MessageBox.Show(
             exception.ToString(),
-            "DS5DongleTray Error",
+            AppStrings.ErrorTitle,
             MessageBoxButtons.OK,
             MessageBoxIcon.Error);
     }

@@ -25,26 +25,35 @@ internal sealed class FirmwareUpdateForm : Form
     {
         this.updater = updater;
 
-        Text = "DS5Dongle Firmware Update";
+        Text = AppStrings.FirmwareUpdateTitle;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         MinimizeBox = false;
         MaximizeBox = false;
         ShowInTaskbar = true;
-        ClientSize = new Size(520, 322);
+        browseFirmwareButton = new Button { Text = AppStrings.Browse, Height = 30, Enabled = false };
+        updateButton = new Button { Text = AppStrings.UpdateLatest, Height = 30, Enabled = false };
+        installLocalFirmwareButton = new Button { Text = AppStrings.InstallLocalUf2, Height = 30, Enabled = false };
+        enterBootloaderButton = new Button { Text = AppStrings.EnterBootloader, Height = 30, Enabled = false };
+        openReleaseButton = new Button { Text = AppStrings.OpenRelease, Height = 30, Enabled = false };
+        var closeButton = new Button { Text = AppStrings.Close, Height = 30 };
+        Button[] actionButtons = [updateButton, installLocalFirmwareButton, enterBootloaderButton, openReleaseButton];
 
-        releaseLabel = NewLabel("Latest release: checking...", new Point(16, 18), new Size(488, 24));
-        currentFirmwareLabel = NewLabel("Current firmware: checking...", new Point(16, 48), new Size(488, 24));
-        assetLabel = NewLabel("Firmware asset: checking...", new Point(16, 78), new Size(488, 24));
-        firmwarePathTextBox = new TextBox { Location = new Point(16, 112), Size = new Size(366, 24) };
-        browseFirmwareButton = new Button { Text = "Browse...", Location = new Point(390, 110), Size = new Size(114, 30), Enabled = false };
-        statusLabel = NewLabel("", new Point(16, 154), new Size(488, 58));
+        // The window widens when the localized action buttons need more than the original 520 px.
+        var width = Math.Max(520, 16 + LayoutHelper.FlowWidth(6, 110, actionButtons) + 16);
+        ClientSize = new Size(width, 322);
 
-        updateButton = new Button { Text = "Update Latest", Location = new Point(16, 226), Size = new Size(112, 30), Enabled = false };
-        installLocalFirmwareButton = new Button { Text = "Install Local UF2", Location = new Point(136, 226), Size = new Size(122, 30), Enabled = false };
-        enterBootloaderButton = new Button { Text = "Enter Bootloader", Location = new Point(266, 226), Size = new Size(122, 30), Enabled = false };
-        openReleaseButton = new Button { Text = "Open Release", Location = new Point(396, 226), Size = new Size(108, 30), Enabled = false };
-        var closeButton = new Button { Text = "Close", Location = new Point(424, 278), Size = new Size(80, 30) };
+        releaseLabel = NewLabel(AppStrings.LatestReleaseChecking, new Point(16, 18), new Size(width - 32, 24));
+        currentFirmwareLabel = NewLabel(AppStrings.CurrentFirmwareChecking, new Point(16, 48), new Size(width - 32, 24));
+        assetLabel = NewLabel(AppStrings.FirmwareAssetChecking, new Point(16, 78), new Size(width - 32, 24));
+        browseFirmwareButton.Width = LayoutHelper.ButtonWidth(browseFirmwareButton, 114);
+        browseFirmwareButton.Location = new Point(width - 16 - browseFirmwareButton.Width, 110);
+        firmwarePathTextBox = new TextBox { Location = new Point(16, 112), Size = new Size(browseFirmwareButton.Left - 8 - 16, 24) };
+        statusLabel = NewLabel("", new Point(16, 154), new Size(width - 32, 58));
+
+        LayoutHelper.FlowButtons(16, 226, 6, 110, actionButtons);
+        closeButton.Width = LayoutHelper.ButtonWidth(closeButton, 80);
+        closeButton.Location = new Point(width - 16 - closeButton.Width, 278);
 
         updateButton.Click += async (_, _) => await UpdateFirmwareAsync();
         browseFirmwareButton.Click += (_, _) => BrowseFirmwareFile();
@@ -85,28 +94,28 @@ internal sealed class FirmwareUpdateForm : Form
             latestRelease = await updater.GetLatestReleaseAsync(releaseChannel);
             latestStatus = FirmwareUpdater.GetVersionStatus(currentFirmware, latestRelease);
 
-            releaseLabel.Text = $"Latest release: {latestRelease.Tag} ({latestRelease.Repository})";
-            currentFirmwareLabel.Text = $"Current firmware: {currentFirmware ?? "not detected"}";
-            assetLabel.Text = $"Firmware asset: {latestRelease.Asset.Name}";
-            updateButton.Text = firmwareUpdateSupported ? "Update Latest" : "Download Latest";
+            releaseLabel.Text = AppStrings.LatestReleaseWithRepo(latestRelease.Tag, latestRelease.Repository);
+            currentFirmwareLabel.Text = AppStrings.CurrentFirmware(currentFirmware);
+            assetLabel.Text = AppStrings.FirmwareAsset(latestRelease.Asset.Name);
+            updateButton.Text = firmwareUpdateSupported ? AppStrings.UpdateLatest : AppStrings.DownloadLatest;
 
             if (!firmwareUpdateSupported)
             {
                 statusLabel.Text = latestStatus == FirmwareVersionStatus.UpdateAvailable
-                    ? "Official update available. Download only; flash manually with BOOTSEL."
+                    ? AppStrings.OfficialUpdateAvailable
                     : latestStatus == FirmwareVersionStatus.UpToDate
-                        ? "Current official firmware is already up to date."
-                        : "Current firmware could not be checked. Official release download is available only after detection.";
+                        ? AppStrings.OfficialUpToDate
+                        : AppStrings.OfficialNotDetected;
             }
             else if (latestStatus == FirmwareVersionStatus.UpToDate)
             {
-                statusLabel.Text = "Current firmware is already up to date.";
+                statusLabel.Text = AppStrings.FirmwareUpToDate;
             }
             else
             {
                 statusLabel.Text = latestStatus == FirmwareVersionStatus.Unknown
-                    ? "Current firmware could not be checked. Connect DS5Dongle before updating."
-                    : "Update available. The dongle will reboot into UF2 mode.";
+                    ? AppStrings.FirmwareNotDetectedConnect
+                    : AppStrings.CustomUpdateAvailable;
             }
 
             openReleaseButton.Enabled = true;
@@ -116,8 +125,8 @@ internal sealed class FirmwareUpdateForm : Form
         {
             latestStatus = FirmwareVersionStatus.Unknown;
             firmwareUpdateSupported = false;
-            currentFirmwareLabel.Text = "Current firmware: unknown";
-            statusLabel.Text = $"Could not check releases: {ex.Message}";
+            currentFirmwareLabel.Text = AppStrings.CurrentFirmwareUnknown;
+            statusLabel.Text = AppStrings.CouldNotCheckReleases(ex.Message);
             browseFirmwareButton.Enabled = false;
             installLocalFirmwareButton.Enabled = false;
             enterBootloaderButton.Enabled = false;
@@ -127,9 +136,9 @@ internal sealed class FirmwareUpdateForm : Form
     private async Task UpdateFirmwareAsync()
     {
         var confirmMessage = firmwareUpdateSupported
-            ? "The dongle will reboot into UF2 bootloader mode, then the app will copy the latest firmware to it. Continue?"
-            : "The latest official firmware will be downloaded to your Downloads folder. Flashing is not automated for original firmware. Continue?";
-        var confirm = MessageBox.Show(this, confirmMessage, "Firmware Update", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+            ? AppStrings.ConfirmCustomUpdate
+            : AppStrings.ConfirmOfficialDownload;
+        var confirm = MessageBox.Show(this, confirmMessage, AppStrings.FirmwareUpdateDialogTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
 
         if (confirm != DialogResult.OK)
         {
@@ -144,19 +153,19 @@ internal sealed class FirmwareUpdateForm : Form
             if (firmwareUpdateSupported)
             {
                 var result = await updater.DownloadAndInstallLatestAsync(releaseChannel, progress);
-                statusLabel.Text = $"Updated with {result.Release.Asset.Name}.";
+                statusLabel.Text = AppStrings.UpdatedWith(result.Release.Asset.Name);
             }
             else
             {
                 var result = await updater.DownloadLatestAsync(releaseChannel, progress);
                 firmwarePathTextBox.Text = result.DownloadPath;
-                statusLabel.Text = $"Downloaded {result.Release.Asset.Name}. Flash manually with BOOTSEL.";
+                statusLabel.Text = AppStrings.DownloadedFlashManually(result.Release.Asset.Name);
             }
         }
         catch (Exception ex)
         {
-            statusLabel.Text = $"Update failed: {ex.Message}";
-            MessageBox.Show(this, ex.Message, "Firmware Update Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            statusLabel.Text = AppStrings.UpdateFailed(ex.Message);
+            MessageBox.Show(this, ex.Message, AppStrings.FirmwareUpdateFailedDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -168,8 +177,8 @@ internal sealed class FirmwareUpdateForm : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Select DS5Dongle UF2 Firmware",
-            Filter = "UF2 firmware (*.uf2)|*.uf2|All files (*.*)|*.*",
+            Title = AppStrings.SelectUf2Title,
+            Filter = AppStrings.Uf2Filter,
             DefaultExt = "uf2",
             AddExtension = true,
             AutoUpgradeEnabled = false,
@@ -181,23 +190,23 @@ internal sealed class FirmwareUpdateForm : Form
             ValidateNames = true
         };
 
-        statusLabel.Text = "Opening file picker...";
+        statusLabel.Text = AppStrings.OpeningFilePicker;
         try
         {
             if (dialog.ShowDialog(this) == DialogResult.OK)
             {
                 firmwarePathTextBox.Text = dialog.FileName;
-                statusLabel.Text = "Ready to install selected UF2.";
+                statusLabel.Text = AppStrings.ReadyToInstallUf2;
             }
             else
             {
-                statusLabel.Text = "File selection canceled.";
+                statusLabel.Text = AppStrings.FileSelectionCanceled;
             }
         }
         catch (Exception ex)
         {
-            statusLabel.Text = $"File picker failed: {ex.Message}";
-            MessageBox.Show(this, ex.Message, "File Picker Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            statusLabel.Text = AppStrings.FilePickerFailed(ex.Message);
+            MessageBox.Show(this, ex.Message, AppStrings.FilePickerFailedTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -206,14 +215,14 @@ internal sealed class FirmwareUpdateForm : Form
         var firmwarePath = firmwarePathTextBox.Text.Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(firmwarePath))
         {
-            MessageBox.Show(this, "Select a UF2 file or paste its full path first.", "Local Firmware", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, AppStrings.SelectUf2First, AppStrings.LocalFirmwareTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
         var confirm = MessageBox.Show(
             this,
-            $"The dongle will reboot into UF2 bootloader mode, then the app will copy this firmware file to it:\n\n{firmwarePath}\n\nContinue?",
-            "Install Selected Firmware",
+            AppStrings.ConfirmInstallLocal(firmwarePath),
+            AppStrings.InstallSelectedFirmwareTitle,
             MessageBoxButtons.OKCancel,
             MessageBoxIcon.Question);
 
@@ -228,12 +237,12 @@ internal sealed class FirmwareUpdateForm : Form
         try
         {
             var destination = await updater.InstallLocalFirmwareAsync(firmwarePath, progress);
-            statusLabel.Text = $"Installed {Path.GetFileName(firmwarePath)} to {destination}.";
+            statusLabel.Text = AppStrings.InstalledTo(Path.GetFileName(firmwarePath), destination);
         }
         catch (Exception ex)
         {
-            statusLabel.Text = $"Manual update failed: {ex.Message}";
-            MessageBox.Show(this, ex.Message, "Manual Firmware Update Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            statusLabel.Text = AppStrings.ManualUpdateFailed(ex.Message);
+            MessageBox.Show(this, ex.Message, AppStrings.ManualUpdateFailedTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -245,8 +254,8 @@ internal sealed class FirmwareUpdateForm : Form
     {
         var confirm = MessageBox.Show(
             this,
-            "The dongle will reboot into UF2 bootloader mode without copying firmware.\n\nDS5Dongle will stop working until you copy a UF2 firmware file or unplug and reconnect the Pico. Continue?",
-            "Enter Bootloader",
+            AppStrings.ConfirmEnterBootloader,
+            AppStrings.EnterBootloaderTitle,
             MessageBoxButtons.OKCancel,
             MessageBoxIcon.Question);
 
@@ -264,8 +273,8 @@ internal sealed class FirmwareUpdateForm : Form
         }
         catch (Exception ex)
         {
-            statusLabel.Text = $"Bootloader entry failed: {ex.Message}";
-            MessageBox.Show(this, ex.Message, "Bootloader Entry Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            statusLabel.Text = AppStrings.BootloaderFailed(ex.Message);
+            MessageBox.Show(this, ex.Message, AppStrings.BootloaderFailedTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
